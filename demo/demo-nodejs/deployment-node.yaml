@@ -1,26 +1,26 @@
 # Образ: соберите и поменяйте image при необходимости, например:
-#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0 -f demo/python/Dockerfile demo/python
-#   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0
+#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0 -f demo/node/Dockerfile demo/node
+#   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: sentry-demo-python
-  namespace: demo-sentry
+  name: sentry-demo-node
+  namespace: demo-node
   labels:
-    app: sentry-demo-python
+    app: sentry-demo-node
 spec:
   replicas: 5
   selector:
     matchLabels:
-      app: sentry-demo-python
+      app: sentry-demo-node
   template:
     metadata:
       labels:
-        app: sentry-demo-python
+        app: sentry-demo-node
     spec:
       containers:
         - name: app
-          image: ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0
+          image: ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -29,7 +29,7 @@ spec:
             - name: SENTRY_DSN
               valueFrom:
                 secretKeyRef:
-                  name: sentry-dsn-python
+                  name: sentry-dsn-node
                   key: dsn
             # Периодическая отправка demo-исключений в Sentry (0 — выключить)
             - name: DEMO_AUTO_EXCEPTION_INTERVAL_SEC
