@@ -11,7 +11,7 @@
 | Sentry App | Helm chart `sentry/sentry` v36.1.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
-| Kafka | Yandex Managed Kafka | Terraform (*.tf) | — (внешний) |
+| Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
 | Object Storage (S3) | Yandex Object Storage | Terraform (*.tf) | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
@@ -26,7 +26,7 @@
 - **Application**: Sentry v36.1.0 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
-- **Message Broker**: Kafka (Yandex Managed Kafka)
+- **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
 - **Nodestore**: Sentry default (Bigtable/Redis)
 - **Object Storage**: S3 (Yandex Object Storage) для артефактов
 - **Autoscaling**: KEDA (по Kafka lag)
@@ -46,6 +46,7 @@
 | `*.tf` (остальные) | Terraform-ресурсы (VPC, K8S, MDB, S3) | При изменении инфраструктуры |
 | `k8s/` | Kubernetes-манифесты (мониторинг, DNS, exporters) | При изменении объектов вне Helm |
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
+| `k8s/strimzi/` | Kafka: `KafkaNodePool`/`Kafka`/`KafkaUser`, PDB, JMX-метрики, VMPodScrape | При изменении конфигурации Kafka |
 | `dashboard/` | Дашборды Grafana (`sentry-issues-events-overview.json`) | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
@@ -58,7 +59,12 @@
 - `terraform output -raw ingress_public_ip` — получить внешний IP ingress
 - `terraform output -raw monitoring_api_key` — получить API-ключ мониторинга (sensitive)
 - `kubectl apply -f k8s/secret-yc-monitoring-api-key.yaml` — создать K8S Secret с bearer-токеном мониторинга
-- `kubectl apply -f k8s/vmstaticscrape-yc-managed-kafka.yaml` — применить VMStaticScrape для Kafka
+- `helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator --version 1.3.1 -n strimzi --set watchAnyNamespace=true --wait --timeout=10m` — установка оператора Strimzi
+- `kubectl -n kafka get kafka kafka-cluster` — проверка кластера Kafka (READY=True, KRaft)
+- `kubectl -n kafka get pods` — проверка подов Kafka
+- `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
+- `kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml` — применить VMPodScrape для метрик Kafka
+- `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
 - `helm upgrade --install sentry sentry/sentry --version 36.1.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
 - `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
@@ -117,16 +123,18 @@
 
 ## Порядок зависимостей при развёртывании
 
-1. Terraform apply (VPC, K8S, Kafka, S3, DNS)
+1. Terraform apply (VPC, K8S, PostgreSQL, S3, DNS)
 2. ClickHouse Operator + ClickHouse Keeper + ClickHouseInstallation CRD
 3. Prometheus Operator CRD
 4. VictoriaMetrics K8s Stack
 5. KEDA
-6. Helm-репозиторий Sentry + namespace
-7. `helm upgrade --install sentry` (с values из Terraform)
-8. Мониторинг (Prometheus exporter, VMServiceScrape)
-9. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
-10. Демо-клиенты
+6. Оператор Strimzi + Kafka (`k8s/strimzi/`), Secret `kafka-credentials` в namespace `sentry`
+7. Helm-репозиторий Sentry + namespace
+8. `helm upgrade --install sentry` (с values из Terraform)
+9. Мониторинг (Prometheus exporter, VMServiceScrape, VMPodScrape для Kafka)
+10. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
+11. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
+12. Демо-клиенты (`./scripts/deploy-demo.sh`)
 
 ## Зоны доступности стенда
 
@@ -136,10 +144,12 @@
 - В зоне E квоты малы: 8 vCPU, 20 GiB `network-hdd`, 128 GiB `network-ssd`.
   Поэтому диск узла в E — `network-ssd` 65 GiB, autoscale 1–2 узла, а тома
   ClickHouse и Keeper создаются явно в `yc-network-ssd`.
-- Managed PostgreSQL размещён в A и D (два хоста), Managed Kafka — в D
-  (три брокера): в E не хватает квоты на их диски.
+- Managed PostgreSQL размещён в A и D (два хоста): в E не хватает квоты на
+  его диски. Kafka живёт в кластере (Strimzi) и занимает SSD-тома в пулах
+  A/D/E.
 
 ## References / Полезные ссылки
 
-- Спецификация метрик Yandex Managed Kafka: https://github.com/yandex-cloud/docs/blob/master/ru/_includes/monitoring/metrics-ref/managed-kafka.md
+- Документация Strimzi 1.3.1: https://strimzi.io/docs/operators/1.3.1/deploying
+- Метрики Kafka Exporter: https://github.com/danielqsj/kafka_exporter#metrics
 - Спецификация метрик Yandex Managed Kubernetes: https://github.com/yandex-cloud/docs/blob/master/ru/_includes/monitoring/metrics-ref/managed-kubernetes.md

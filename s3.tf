@@ -16,10 +16,11 @@ resource "yandex_iam_service_account_static_access_key" "sa_s3_sentry_key" {
 }
 
 resource "yandex_storage_bucket" "sentry_filestore" {
-  access_key = yandex_iam_service_account_static_access_key.sa_s3_sentry_key.access_key
-  secret_key = yandex_iam_service_account_static_access_key.sa_s3_sentry_key.secret_key
-  bucket     = "sentry-filestore-${local.folder_id}"
-  depends_on = [yandex_resourcemanager_folder_iam_member.sa_s3_sentry_storage_editor]
+  access_key    = yandex_iam_service_account_static_access_key.sa_s3_sentry_key.access_key
+  secret_key    = yandex_iam_service_account_static_access_key.sa_s3_sentry_key.secret_key
+  bucket        = "sentry-filestore-${local.folder_id}"
+  force_destroy = true
+  depends_on    = [yandex_resourcemanager_folder_iam_member.sa_s3_sentry_storage_editor]
 }
 
 output "sentry_s3_access_key" {

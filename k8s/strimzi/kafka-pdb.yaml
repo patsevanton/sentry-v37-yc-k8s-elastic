@@ -1,0 +1,33 @@
+# PodDisruptionBudget для брокеров и контроллеров Strimzi Kafka.
+# minAvailable: 2 сохраняет кворум KRaft и min.insync.replicas=2 при drain ноды
+# и rolling update кластера.
+#
+# Выбор подов — по `strimzi.io/pool-name`: метка `strimzi.io/name` у брокеров
+# равна `kafka-cluster-kafka` (имя компонента), а не имени нод-пула, поэтому
+# селектор по ней легко ошибить. `strimzi.io/pool-name` совпадает с именем
+# KafkaNodePool (`broker` / `controller`) и есть на подах обоих пулов.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka-cluster-broker-pdb
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      strimzi.io/cluster: kafka-cluster
+      strimzi.io/pool-name: broker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka-cluster-controller-pdb
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      strimzi.io/cluster: kafka-cluster
+      strimzi.io/pool-name: controller

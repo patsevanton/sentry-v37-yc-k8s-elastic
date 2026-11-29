@@ -1,0 +1,39 @@
+# KafkaUser для Sentry: SCRAM-SHA-512 + ACL на все топики, группы и cluster-операции.
+# Sentry (snuba/relay/workers) сам создаёт топики provisioning-job'ом и читает их
+# десятком consumer-групп, поэтому ACL широкие: topic/*, group/*, cluster/*.
+#
+# После применения оператор создаёт Secret `sentry` в этом же namespace с паролем.
+# В namespace sentry переносится Secret `kafka-credentials` (см. README §5).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: sentry
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: "*"
+          patternType: literal
+        operations:
+          - All
+        host: "*"
+      - resource:
+          type: group
+          name: "*"
+          patternType: literal
+        operations:
+          - All
+        host: "*"
+      - resource:
+          type: cluster
+          name: kafka-cluster
+          patternType: literal
+        operations:
+          - All
+        host: "*"

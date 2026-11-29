@@ -3,7 +3,7 @@
 Файлы:
 
 - `sentry-issues-events-overview.json` — переносимый шаблон Grafana-дэшборда для метрик Sentry.
-- `yc-managed-kafka-overview.json` — дашборд для мониторинга Yandex Cloud Managed Kafka через метрики из Yandex Monitoring (`service=managed-kafka`).
+- Дашборд Managed Kafka (`yc-managed-kafka-overview.json`) удалён: Kafka теперь Strimzi, метрики снимаются JMX Prometheus Exporter и Kafka Exporter (§7.1 README).
 
 ## Почему шаблон переносимый
 
