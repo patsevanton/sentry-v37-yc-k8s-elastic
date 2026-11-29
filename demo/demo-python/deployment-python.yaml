@@ -1,5 +1,5 @@
 # Образ: соберите и поменяйте image при необходимости, например:
-#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0 -f demo/python/Dockerfile demo/python
+#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0 -f demo/demo-python/Dockerfile demo/demo-python
 #   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.7.0
 apiVersion: apps/v1
 kind: Deployment

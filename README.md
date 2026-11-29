@@ -447,31 +447,36 @@ kubectl -n ingress-nginx get svc
 
 #### DSN
 
-1. В UI Sentry создайте проекты (часто отдельно для Node и для Python) и скопируйте DSN для каждого. В Kubernetes — два Secret (`sentry-dsn-node`, `sentry-dsn-python`); значения могут отличаться или совпадать, если используете один и тот же проект Sentry для обоих SDK.
-2. Скопируйте DSN каждого проекта (**Settings → Client Keys**). Для подов в кластере DSN должен указывать на **доступный из кластера** хост Sentry (часто тот же URL, что в браузере, или внутренний Ingress). Если события не доходят, проверьте DNS и сетевую связность до Relay/Ingress.
+DSN создаётся автоматически: `scripts/deploy-demo.sh` заводит проекты `demo-python` и `demo-node` в Sentry, выпускает для них ключи и кладёт DSN в Secret'ы `sentry-dsn-python` (namespace `demo-python`) и `sentry-dsn-node` (namespace `demo-nodejs`). Образы демо-клиентов уже собраны в ghcr.io (`.github/workflows/docker.yml`), публичных registry-креденшелов не требуется.
+
+Если нужно указать свои проекты вручную: **Settings → Client Keys**, DSN должен указывать на **доступный из кластера** хост Sentry.
 
 #### Запуск в Kubernetes
 
-Зайти в Sentry UI и создать 2 проекта: Node и Python. После чего из корня репозитория запустить:
+Одна команда из корня репозитория:
 
 ```bash
-kubectl apply -f demo/demo-nodejs/namespace.yaml
-kubectl apply -f demo/demo-python/namespace.yaml
-# DSN (по одному Secret на Node и Python):
-# SENTRY_HOST формируется через sslip.io из публичного IP ingress-nginx:
+./scripts/deploy-demo.sh
+```
+
+Скрипт берёт `SENTRY_URL` из `terraform output -raw sentry_url`, находит или создаёт API-токен Sentry (Secret `sentry/sentry-auth-token`), создаёт проекты и DSN, применяет Deployment и Service демо-клиентов, ждёт rollout и проверяет, что issues появились.
+
+Переменные: `SENTRY_URL`, `SENTRY_ORG` (по умолчанию `sentry`), `SENTRY_TEAM` (`sentry`), `DEMO_NAMESPACE_PYTHON`, `DEMO_NAMESPACE_NODE`.
+
+Ручной вариант (если нужно только обновить DSN):
+
+```bash
 SENTRY_HOST="sentry.$(terraform output -raw ingress_public_ip).sslip.io"
+kubectl apply -f demo/demo-nodejs/namespace.yaml -f demo/demo-python/namespace.yaml
 kubectl create secret generic sentry-dsn-node -n demo-nodejs \
   --from-literal=dsn="http://YOUR_SENTRY_DSN_NODE@${SENTRY_HOST}/PROJECT_ID"
 kubectl create secret generic sentry-dsn-python -n demo-python \
   --from-literal=dsn="http://YOUR_SENTRY_DSN_PYTHON@${SENTRY_HOST}/PROJECT_ID"
-
-kubectl apply -f demo/demo-nodejs/deployment-node.yaml
-kubectl apply -f demo/demo-python/deployment-python.yaml
-kubectl apply -f demo/demo-nodejs/service.yaml
-kubectl apply -f demo/demo-python/service.yaml
+kubectl apply -f demo/demo-nodejs/deployment-node.yaml -f demo/demo-nodejs/service.yaml
+kubectl apply -f demo/demo-python/deployment-python.yaml -f demo/demo-python/service.yaml
 ```
 
-Переменная `DEMO_AUTO_EXCEPTION_INTERVAL_SEC` в манифестах demo (и при локальном запуске) задаёт интервал автоматической отправки исключений в Sentry; `0` отключает. Откройте проект в Sentry и убедитесь, что появились issues и (при включённом performance) транзакции.
+Переменная `DEMO_AUTO_EXCEPTION_INTERVAL_SEC` в манифестах demo (и при локальном запуске) задаёт интервал автоматической отправки исключений в Sentry; `0` отключает. По умолчанию 5 реплик × 1 событие в секунду на клиент — это готовый поток для проверки KEDA и ingest. Откройте проект в Sentry и убедитесь, что появились issues и (при включённом performance) транзакции.
 
 ### 10. Chaos Mesh (Fault Injection для тестирования устойчивости)
 
