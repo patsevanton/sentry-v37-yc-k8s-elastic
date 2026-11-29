@@ -125,6 +125,52 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   }
 }
 
+resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
+  description = "Node group for the Managed Service for Kubernetes cluster in zone E"
+  name        = "k8s-node-group-e"
+  cluster_id  = yandex_kubernetes_cluster.sentry.id
+  version     = "1.35"
+
+  # В зоне ru-central1-e квота на network-hdd — 20 GiB, поэтому диск узла
+  # выделяется из квоты network-ssd. Максимум 2 узла: квота зоны — 8 vCPU.
+  scale_policy {
+    auto_scale {
+      min     = 1
+      max     = 2
+      initial = 1
+    }
+  }
+
+  allocation_policy {
+    location { zone = local.subnet_e_zone }
+  }
+
+  instance_template {
+    platform_id = "standard-v2"
+
+    network_interface {
+      nat = false
+      subnet_ids = [
+        local.subnet_e_id
+      ]
+    }
+
+    resources {
+      memory = 20
+      cores  = 4
+    }
+
+    boot_disk {
+      type = "network-ssd"
+      size = 65
+    }
+
+    scheduling_policy {
+      preemptible = true
+    }
+  }
+}
+
 provider "helm" {
   kubernetes = {
     host                   = yandex_kubernetes_cluster.sentry.master[0].external_v4_endpoint
@@ -147,7 +193,8 @@ resource "helm_release" "ingress_nginx" {
   depends_on = [
     yandex_kubernetes_cluster.sentry,
     yandex_kubernetes_node_group.k8s_node_group_a,
-    yandex_kubernetes_node_group.k8s_node_group_d
+    yandex_kubernetes_node_group.k8s_node_group_d,
+    yandex_kubernetes_node_group.k8s_node_group_e
   ]
 
   values = [

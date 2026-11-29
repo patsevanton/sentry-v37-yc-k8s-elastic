@@ -1,0 +1,18 @@
+# Отдельный Service для встроенного Prometheus-endpoint ClickHouse.
+# Endpoint включается в k8s/clickhouse/clickhouse-installation.yaml
+# (spec.configuration.settings: prometheus/port и т.д.).
+# Отдельный Service нужен потому, что оператор Altinity не добавляет порт
+# 9363 в свои headless-сервисы, а VMServiceScrape ищет порт по имени.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-prometheus
+  namespace: clickhouse
+spec:
+  clusterIP: None
+  selector:
+    clickhouse.altinity.com/chi: sentry-clickhouse
+  ports:
+    - name: prometheus
+      port: 9363
+      targetPort: 9363

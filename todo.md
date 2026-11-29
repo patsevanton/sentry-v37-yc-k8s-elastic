@@ -1,33 +1,23 @@
 # TODO
 
-## Добавить в ClickHouseInstallation
+## ClickHouse
 
-- [ ] Добавить встроенный Prometheus-endpoint ClickHouse (`settings` в `spec.configuration`):
+- [x] Включён встроенный Prometheus-endpoint ClickHouse (`settings` в `spec.configuration` в `k8s/clickhouse/clickhouse-installation.yaml`):
   ```yaml
   settings:
+    prometheus/endpoint: /metrics
     prometheus/port: "9363"
     prometheus/metrics: "true"
     prometheus/events: "true"
     prometheus/asynchronous_metrics: "true"
+    prometheus/status_info: "true"
   ```
-- [ ] Добавить `startup_scripts` для автоматического создания БД `sentry` при запуске ClickHouse (`files` в `spec.configuration`):
-  ```yaml
-  files:
-    config.d/init-sentry.xml: |
-      <clickhouse>
-        <startup_scripts>
-          <script>
-            <query>CREATE DATABASE IF NOT EXISTS sentry</query>
-          </script>
-        </startup_scripts>
-      </clickhouse>
-  ```
-  Без этого при каждом пересоздании пода ClickHouse нужно создавать БД `sentry` вручную:
-  ```bash
-  kubectl -n clickhouse exec chi-sentry-clickhouse-sentry-cluster-0-0-0 -- \
-    clickhouse-client -q "CREATE DATABASE IF NOT EXISTS sentry"
-  ```
-- [ ] После включения Prometheus-endpoint применить VMServiceScrape `k8s/vmscrape-clickhouse-server.yaml` (см. §7.2 README) и импортировать дашборд [ClickHouse_Queries_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/ClickHouse_Queries_dashboard.json).
+  Отдельный Service `k8s/clickhouse-prometheus-service.yaml` публикует порт 9363: оператор Altinity не добавляет его в свои headless-сервисы, а `VMServiceScrape` ищет порт по имени.
+
+- [x] Применён `VMServiceScrape` `k8s/vmscrape-clickhouse-server.yaml` (см. §7.2 README); метрики `ClickHouseMetrics_*`, `ClickHouseProfileEvents_*`, `ClickHouseAsyncMetrics_*` поступают в VictoriaMetrics со всех реплик.
+  Осталось импортировать дашборд [ClickHouse_Queries_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/ClickHouse_Queries_dashboard.json) в Grafana.
+
+- [ ] Создавать БД `sentry` в ClickHouse не нужно: `clickhouse.database` в `values_sentry.yaml.tpl` — `default`, snuba создаёт там свои таблицы сам. Если понадобится отдельная БД, её придётся создавать через `startup_scripts` (в Managed-подобной схеме оператора таблицы создаёт snuba, а не ClickHouse).
 
 ## Проверить в будущем
 

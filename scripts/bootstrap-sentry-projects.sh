@@ -49,17 +49,17 @@ ensure_project "demo-node" "Demo Node" "node"
 ensure_project "demo-python" "Demo Python" "python"
 
 # Projects used in examples
-ensure_project "native" "Native Debug Sample" "c"
+ensure_project "native" "Native Debug Sample" "native"
 ensure_project "sourcemap-upload" "Sourcemap Upload" "javascript"
 
 NODE_DSN="$(ensure_dsn "demo-node")"
 PYTHON_DSN="$(ensure_dsn "demo-python")"
 
-kubectl apply -f demo/k8s/namespace.yaml
-kubectl -n demo-sentry create secret generic sentry-dsn-node \
+kubectl apply -f demo/demo-nodejs/namespace.yaml -f demo/demo-python/namespace.yaml
+kubectl -n demo-nodejs create secret generic sentry-dsn-node \
   --from-literal=dsn="${NODE_DSN}" \
   --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n demo-sentry create secret generic sentry-dsn-python \
+kubectl -n demo-python create secret generic sentry-dsn-python \
   --from-literal=dsn="${PYTHON_DSN}" \
   --dry-run=client -o yaml | kubectl apply -f -
 

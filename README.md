@@ -19,6 +19,28 @@
 
 Инфраструктура применяется одним root Terraform-стеком из корня репозитория (`*.tf` в root).
 
+**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` нет квот, поэтому стенд занимает A, D и E.
+
+Квоты `ru-cloud` для зоны E ограничены, это накладывает ограничения на стенд:
+
+| Ресурс | Квота зоны E | Как учтено |
+|--------|--------------|------------|
+| `compute.instanceCores.count` | 8 vCPU | node group: 4 vCPU × 1–2 узла |
+| `compute.hddDisks.size` | 20 GiB | диск узла — `network-ssd` 65 GiB |
+| `compute.ssdDisks.size` | 128 GiB | узел 65 GiB + реплика ClickHouse 20 GiB + Keeper 10 GiB |
+
+Поэтому диски узла в E и тома ClickHouse/Keeper явно создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`). Если поднять квоты в зоне E, ограничения можно снять: увеличить `max` в `k8s_node_group_e` и вернуть `network-hdd` для узлов.
+
+**Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/postgresql-managed.tf) объявлен блок:
+
+```hcl
+extension {
+  name = "btree_gist"
+}
+```
+
+Без него post-install hook `sentry-db-init` (`sentry upgrade`) падает с `permission denied to create extension "btree_gist"` и установка Sentry не завершается.
+
 Подготовка:
 
 ```bash
@@ -367,6 +389,22 @@ kubectl -n vmks get vmservicescrape clickhouse-operator
 ```
 
 Импортируйте дашборд ClickHouse Operator в Grafana (`Dashboards -> New -> Import`, загрузите JSON-файл, datasource — Prometheus/VictoriaMetrics). JSON-файл дашборда: [Altinity_ClickHouse_Operator_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/Altinity_ClickHouse_Operator_dashboard.json) — показывает состояние оператора: количество CR, reconcile latency, количество managed ClickHouseInstallation.
+
+### 7.3. Метрики самого ClickHouse
+
+Встроенный Prometheus-endpoint ClickHouse включён в `k8s/clickhouse/clickhouse-installation.yaml` (`spec.configuration.settings`, порт **9363**). Отдельный Service [k8s/clickhouse-prometheus-service.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse-prometheus-service.yaml) публикует этот порт: оператор Altinity не добавляет 9363 в свои headless-сервисы, а `VMServiceScrape` ищет порт по имени.
+
+```bash
+kubectl apply -f k8s/clickhouse-prometheus-service.yaml
+kubectl apply -f k8s/vmscrape-clickhouse-server.yaml
+```
+
+Проверка — в VictoriaMetrics должны появиться метрики со всех трёх реплик:
+
+```bash
+curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/label/__name__/values" \
+  | python3 -c 'import json,sys; print([n for n in json.load(sys.stdin)["data"] if n.startswith("ClickHouse")][:5])'
+```
 
 ### 8. Доступ к Sentry
 
