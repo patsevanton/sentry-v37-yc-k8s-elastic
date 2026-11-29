@@ -4,9 +4,9 @@ resource "yandex_vpc_network" "sentry" {
 }
 
 resource "yandex_vpc_gateway" "sentry_nat" {
-  folder_id    = local.folder_id
-  name         = "sentry-nat"
-  description  = "NAT gateway for private subnets egress"
+  folder_id   = local.folder_id
+  name        = "sentry-nat"
+  description = "NAT gateway for private subnets egress"
 
   shared_egress_gateway {}
 }

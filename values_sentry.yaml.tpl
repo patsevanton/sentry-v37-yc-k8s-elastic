@@ -229,22 +229,6 @@ sentry:
       limits:
         cpu: 500m
         memory: 1Gi
-  billingMetricsConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  genericMetricsConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
   ingestConsumerAttachments:
     resources:
       requests:
@@ -301,14 +285,6 @@ sentry:
       limits:
         cpu: 500m
         memory: 1Gi
-  ingestReplayRecordings:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
   metricsConsumer:
     resources:
       requests:
@@ -350,14 +326,6 @@ sentry:
         cpu: 500m
         memory: 1Gi
   postProcessForwardTransactions:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  processSegments:
     resources:
       requests:
         cpu: 100m
@@ -455,38 +423,6 @@ snuba:
       limits:
         cpu: 500m
         memory: 1Gi
-  genericMetricsCountersConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  genericMetricsDistributionConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  genericMetricsGaugesConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  genericMetricsSetsConsumer:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
   groupAttributesConsumer:
     resources:
       requests:
@@ -576,38 +512,6 @@ snuba:
         cpu: 500m
         memory: 1Gi
   subscriptionConsumerEvents:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  subscriptionConsumerGenericMetricsCounters:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  subscriptionConsumerGenericMetricsDistributions:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  subscriptionConsumerGenericMetricsGauges:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
-  subscriptionConsumerGenericMetricsSets:
     resources:
       requests:
         cpu: 100m

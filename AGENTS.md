@@ -1,4 +1,4 @@
-# Sentry v33.1.0 в Yandex Cloud на Kubernetes
+# Sentry v36.1.0 в Yandex Cloud на Kubernetes
 
 > **Контекстный уровень: Level 1 (Project Details).**
 > Перед любым изменением кода или инфраструктуры используй эту карту для навигации.
@@ -8,14 +8,14 @@
 
 | Компонент | Технология | Где управляется | Namespace |
 |-----------|-----------|-----------------|-----------|
-| Sentry App | Helm chart `sentry/sentry` v33.1.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
-| PostgreSQL | Встроенный в Helm Sentry | `values_sentry.yaml.tpl` | `sentry` |
+| Sentry App | Helm chart `sentry/sentry` v36.1.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
+| PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Yandex Managed Kafka | Terraform (*.tf) | — (внешний) |
 | Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
 | Object Storage (S3) | Yandex Object Storage | Terraform (*.tf) | — (внешний) |
-| Autoscaling | KEDA v2.20.2 | Helm `kedacore/keda` | `keda` |
-| Monitoring | VictoriaMetrics K8s Stack v0.90.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
+| Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
+| Monitoring | VictoriaMetrics K8s Stack v0.99.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
 | Ingress / DNS | Terraform managed | `ip-dns.tf`, Terraform outputs | — |
 | Infra (VPC, K8S) | Terraform | `*.tf` в корне | — |
 
@@ -23,8 +23,8 @@
 
 - **Infrastructure as Code**: Terraform (Yandex Cloud provider)
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
-- **Application**: Sentry v33.1.0 через Helm-чарт `sentry/sentry`
-- **Database**: PostgreSQL (через Helm чарт Sentry)
+- **Application**: Sentry v36.1.0 через Helm-чарт `sentry/sentry`
+- **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Yandex Managed Kafka)
 - **Nodestore**: Sentry default (Bigtable/Redis)
@@ -59,9 +59,9 @@
 - `terraform output -raw monitoring_api_key` — получить API-ключ мониторинга (sensitive)
 - `kubectl apply -f k8s/secret-yc-monitoring-api-key.yaml` — создать K8S Secret с bearer-токеном мониторинга
 - `kubectl apply -f k8s/vmstaticscrape-yc-managed-kafka.yaml` — применить VMStaticScrape для Kafka
-- `helm upgrade --install sentry sentry/sentry --version 33.1.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
-- `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.90.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
-- `helm upgrade --install keda kedacore/keda --version 2.20.2 -n keda --wait --timeout=10m` — установка KEDA
+- `helm upgrade --install sentry sentry/sentry --version 36.1.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
+- `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
+- `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
 - `kubectl -n sentry get jobs` — проверка Job'ов Sentry
 - `kubectl -n sentry logs deployment/sentry-web --tail=20` — логи web

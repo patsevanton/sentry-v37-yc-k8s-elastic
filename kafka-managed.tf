@@ -17,7 +17,7 @@ resource "yandex_mdb_kafka_cluster" "managed" {
     zones            = [local.subnet_d_zone]
     assign_public_ip = var.managed_kafka_assign_public_ip
     # unmanaged_topics = true
-    schema_registry  = false
+    schema_registry = false
 
     kafka {
       resources {
