@@ -68,6 +68,7 @@
 - `kubectl -n sentry exec -it deploy/sentry-web -- sentry upgrade` — инициализация/миграции Sentry
 - `kubectl -n clickhouse get clickhouseinstallation` — проверка ClickHouse кластера
 - `kubectl -n clickhouse get pods` — проверка подов ClickHouse
+- `./scripts/deploy-demo.sh` — установка демо-клиентов (проекты и DSN в Sentry, Deployment/Service в `demo-python` и `demo-nodejs`)
 
 
 ## CRITICAL RULES — ОБЯЗАТЕЛЬНО
@@ -83,7 +84,7 @@
 - При изменении `values_sentry.yaml.tpl` помни: файл генерируется через `templatefile.tf` — проверяй шаблоны переменных
 - ClickHouse работает в k8s через clickhouse-operator — проверяй CRD ClickHouseInstallation при изменениях
 - При изменении namespace для clickhouse-operator проверяй, что `ClickHouseOperatorConfiguration` содержит нужные watched namespaces до запуска operator'а (operator не подхватывает изменения динамически — нужен рестарт пода)
-- NEVER автоматически устанавливать демо-клиенты (`demo/demo-python/`, `demo/demo-nodejs/`): они требуют ручного создания проектов в Sentry UI и подстановки реальных DSN в секреты. Не деплой deployment, service и secret без явного запроса пользователя
+- Демо-клиенты устанавливаются только скриптом `./scripts/deploy-demo.sh` и только по явному запросу пользователя: скрипт сам создаёт проекты в Sentry, выпускает DSN, кладёт их в Secret'ы и применяет Deployment/Service. Не деплой их вручную и не подставляй DSN руками
 
 ## Working Style / Стиль работы
 
