@@ -23,7 +23,7 @@ resource "yandex_kubernetes_cluster" "sentry" {
   network_id = local.network_id
 
   master {
-    version = "1.33"
+    version = "1.35"
     zonal {
       zone      = local.subnet_a_zone
       subnet_id = local.subnet_a_id
@@ -41,7 +41,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   description = "Node group for the Managed Service for Kubernetes cluster in zone A"
   name        = "k8s-node-group-a"
   cluster_id  = yandex_kubernetes_cluster.sentry.id
-  version     = "1.33"
+  version     = "1.35"
 
   scale_policy {
     auto_scale {
@@ -85,7 +85,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   description = "Node group for the Managed Service for Kubernetes cluster in zone D"
   name        = "k8s-node-group-d"
   cluster_id  = yandex_kubernetes_cluster.sentry.id
-  version     = "1.33"
+  version     = "1.35"
 
   scale_policy {
     auto_scale {
