@@ -1,10 +1,8 @@
-# Развёртывание Sentry v33.1.0 в Yandex Cloud на Kubernetes
-
-TODO проверить все ли файлы указаны в readme
+# Развёртывание Sentry v36.1.0 в Yandex Cloud на Kubernetes
 
 ## Цели статьи
 
-Статья описывает процесс развёртывания Sentry v33.1.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
+Статья описывает процесс развёртывания Sentry v36.1.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
 - Инфраструктура через Terraform (K8S, Kafka, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
@@ -51,12 +49,12 @@ ClickHouse для Sentry/Snuba развёрнут в Kubernetes через [Alti
 Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/clickhouse-operator-values.yaml) (operator смотрит только namespace `clickhouse`).
 
 
-# Обновить до https://github.com/Altinity/clickhouse-operator/releases/tag/release-0.27.2
+# Обновить до https://github.com/Altinity/clickhouse-operator/releases/tag/release-0.27.4
 ```bash
 helm repo add clickhouse-operator https://helm.altinity.com
 helm repo update
 helm upgrade --install clickhouse-operator clickhouse-operator/altinity-clickhouse-operator \
-  --version 0.27.0 \
+  --version 0.27.4 \
   --namespace clickhouse-operator \
   --create-namespace \
   -f clickhouse-operator-values.yaml \
@@ -127,7 +125,7 @@ if kind is a CRD, it should be installed before calling Start
 
 ```bash
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install prometheus-operator-crds prometheus-community/prometheus-operator-crds
+helm install prometheus-operator-crds prometheus-community/prometheus-operator-crds --version 33.0.2
 ```
 
 Проверка:
@@ -145,7 +143,7 @@ kubectl get crd | grep monitoring.coreos.com
 ```bash
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
-  --version 0.90.1 \
+  --version 0.99.1 \
   -n vmks \
   -f vmks-values.yaml \
   --wait --timeout=15m
@@ -178,7 +176,7 @@ helm repo add kedacore https://kedacore.github.io/charts
 helm repo update
 kubectl create namespace keda
 helm upgrade --install keda kedacore/keda \
-  --version 2.20.2 \
+  --version 2.21.1 \
   -n keda \
   --wait --timeout=10m
 ```
@@ -235,7 +233,7 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 
 ### 6. Установка Sentry
 
-**Порядок зависимостей.** Чарт поднимает PostgreSQL и Redis в namespace `sentry`, а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя (Yandex Managed Kafka); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4–§5** (KEDA + репозиторий Helm + Kafka credentials), **§5.1** (PostgreSQL credentials), затем команду ниже.
+**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя (Yandex Managed Kafka); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4–§5** (KEDA + репозиторий Helm + Kafka credentials), **§5.1** (PostgreSQL credentials), затем команду ниже.
 
 Установка с `values_sentry.yaml` (генерируется из [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl) через `terraform apply`): в файле заданы параметры ClickHouse из k8s-сервиса.
 
@@ -243,7 +241,7 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 kubectl create namespace sentry
 helm repo add sentry https://sentry-kubernetes.github.io/charts
 helm repo update
-helm upgrade --install sentry sentry/sentry --version 33.1.0 -n sentry \
+helm upgrade --install sentry sentry/sentry --version 36.1.0 -n sentry \
   -f values_sentry.yaml --timeout=7200s --create-namespace
 ```
 
@@ -391,7 +389,7 @@ kubectl -n ingress-nginx get svc
 
 Два HTTP-сервиса (Python / FastAPI и Node.js / Express) с одинаковыми маршрутами для проверки self-hosted Sentry: исключения, сообщения, транзакции, breadcrumbs, контекст.
 
-> 📋 Полная сводка возможностей Sentry v31 и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
+> 📋 Полная сводка возможностей Sentry v36 и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
 
 #### Маршруты
 
@@ -439,17 +437,17 @@ kubectl apply -f demo/demo-python/service.yaml
 
 ### 10. Chaos Mesh (Fault Injection для тестирования устойчивости)
 
-[Chaos Mesh](https://chaos-mesh.org/) — платформа для fault injection в Kubernetes, позволяет тестировать устойчивость Sentry к сбоям: убивать поды, задерживать/терять сетевые пакеты, нагружать CPU/内存, сбои дисков и т.д.
+[Chaos Mesh](https://chaos-mesh.org/) — платформа для fault injection в Kubernetes, позволяет тестировать устойчивость Sentry к сбоям: убивать поды, задерживать/терять сетевые пакеты, нагружать CPU/память, сбои дисков и т.д.
 
 **Установка:**
 
-# Обновить до https://github.com/chaos-mesh/chaos-mesh/releases/tag/v2.8.3
+# Версия чарта Chaos Mesh
 ```bash
 helm repo add chaos-mesh https://charts.chaos-mesh.org
 helm repo update
 kubectl create namespace chaos-mesh
 helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh \
-  --version 2.8.2 \
+  --version 2.8.9 \
   -n chaos-mesh \
   --set chaosDaemon.runtime=containerd \
   --set chaosDaemon.socketPath=/run/containerd/containerd.sock \
