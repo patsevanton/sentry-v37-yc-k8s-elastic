@@ -5,7 +5,9 @@ locals {
   network_id        = yandex_vpc_network.sentry.id
   subnet_a_id       = yandex_vpc_subnet.sentry-a.id
   subnet_d_id       = yandex_vpc_subnet.sentry-d.id
+  subnet_e_id       = yandex_vpc_subnet.sentry-e.id
   subnet_a_zone     = yandex_vpc_subnet.sentry-a.zone
   subnet_d_zone     = yandex_vpc_subnet.sentry-d.zone
+  subnet_e_zone     = yandex_vpc_subnet.sentry-e.zone
   ingress_public_ip = yandex_vpc_address.addr.external_ipv4_address[0].address
 }

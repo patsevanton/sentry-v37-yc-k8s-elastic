@@ -32,6 +32,7 @@ spec:
         spec:
           accessModes:
             - ReadWriteOnce
+          storageClassName: yc-network-ssd
           resources:
             requests:
               storage: 10Gi

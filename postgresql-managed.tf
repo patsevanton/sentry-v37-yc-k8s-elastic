@@ -50,6 +50,12 @@ resource "yandex_mdb_postgresql_database" "sentry" {
   lc_collate = "en_US.UTF-8"
   lc_type    = "en_US.UTF-8"
 
+  # Sentry/Django создаёт это расширение в миграциях, но в Managed PostgreSQL
+  # расширениями нельзя управлять через SQL — только через API кластера.
+  extension {
+    name = "btree_gist"
+  }
+
   depends_on = [yandex_mdb_postgresql_user.sentry]
 }
 

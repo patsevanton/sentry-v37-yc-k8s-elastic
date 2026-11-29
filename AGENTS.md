@@ -127,6 +127,17 @@
 9. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
 10. Демо-клиенты
 
+## Зоны доступности стенда
+
+- Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
+  (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
+  в `ru-central1-f` нет квот.
+- В зоне E квоты малы: 8 vCPU, 20 GiB `network-hdd`, 128 GiB `network-ssd`.
+  Поэтому диск узла в E — `network-ssd` 65 GiB, autoscale 1–2 узла, а тома
+  ClickHouse и Keeper создаются явно в `yc-network-ssd`.
+- Managed PostgreSQL размещён в A и D (два хоста), Managed Kafka — в D
+  (три брокера): в E не хватает квоты на их диски.
+
 ## References / Полезные ссылки
 
 - Спецификация метрик Yandex Managed Kafka: https://github.com/yandex-cloud/docs/blob/master/ru/_includes/monitoring/metrics-ref/managed-kafka.md
