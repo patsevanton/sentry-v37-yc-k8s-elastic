@@ -46,9 +46,7 @@ terragrunt/01-network-vpn/.terragrunt-cache
 terragrunt/02-platform/.terragrunt-cache
 terragrunt/01-network-vpn/terraform.log
 terragrunt/01-network-vpn/wg-client.conf
-k8s/vmstaticscrape-yc-managed-kafka.yaml
 k8s/secret-yc-monitoring-api-key.yaml
-k8s/kafka-credentials.yaml
 k8s/managed-pg-credentials.yaml
 k8s/managed-redis-credentials.yaml
 values_merged.yaml

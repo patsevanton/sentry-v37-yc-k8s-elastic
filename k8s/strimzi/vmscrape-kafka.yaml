@@ -1,0 +1,80 @@
+# Скрейпы метрик Strimzi Kafka для VictoriaMetrics (namespace vmks, где работает VMAgent).
+#
+# Снимаем по подам, а не по сервисам: JMX Prometheus Exporter слушает 9404 внутри
+# pod'а (containerPort `tcp-prometheus`), но сервис `*-brokers` этого порта не
+# публикует, поэтому VMServiceScrape по сервису не находит target.
+#   * брокеры и контроллеры — JMX Prometheus Exporter (порт 9404);
+#   * kafka-exporter — лаг потребителей и offsets;
+#   * cluster-operator — метрики оператора Strimzi.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: kafka-brokers
+  namespace: vmks
+spec:
+  namespaceSelector:
+    matchNames:
+      - kafka
+  selector:
+    matchLabels:
+      strimzi.io/cluster: kafka-cluster
+      strimzi.io/broker-role: "true"
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 25s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: kafka-controllers
+  namespace: vmks
+spec:
+  namespaceSelector:
+    matchNames:
+      - kafka
+  selector:
+    matchLabels:
+      strimzi.io/cluster: kafka-cluster
+      strimzi.io/controller-role: "true"
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 25s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: kafka-exporter
+  namespace: vmks
+spec:
+  namespaceSelector:
+    matchNames:
+      - kafka
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka-exporter
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 25s
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: strimzi-cluster-operator
+  namespace: vmks
+spec:
+  namespaceSelector:
+    matchNames:
+      - strimzi
+  selector:
+    matchLabels:
+      strimzi.io/kind: cluster-operator
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

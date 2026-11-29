@@ -1,0 +1,24 @@
+# Раз в 10 минут убивает один брокер Strimzi.
+# Кластер держит replication.factor=3 и min.insync.replicas=2, PDB — minAvailable=2,
+# поэтому брокер перезапускается без потери данных и без остановки продюсеров/консьюмеров.
+#
+# Chaos Mesh 2.8 удалил поле spec.scheduler у PodChaos — периодичность задаёт Schedule.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: kill-kafka-broker
+  namespace: chaos-mesh
+spec:
+  schedule: '@every 10m'
+  historyLimit: 1
+  concurrencyPolicy: Forbid
+  type: PodChaos
+  podChaos:
+    action: pod-kill
+    mode: one
+    selector:
+      namespaces:
+        - kafka
+      labelSelectors:
+        strimzi.io/cluster: kafka-cluster
+        strimzi.io/broker-role: "true"

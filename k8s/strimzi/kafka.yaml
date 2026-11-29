@@ -1,0 +1,108 @@
+# Strimzi Kafka (KRaft) для Sentry вместо Yandex Managed Kafka.
+#
+# Схема отказоустойчивости взята из стенда
+# https://github.com/patsevanton/strimzi-kafka-chaos-testing:
+#   * KRaft без ZooKeeper: 3 контроллера + 3 брокера (KafkaNodePool);
+#   * replication.factor 3 / min.insync.replicas 2 для служебных и пользовательских топиков;
+#   * persistent-claim на SSD, listener sasl:9092 с SCRAM-SHA-512 и simple-авторизацией;
+#   * kafkaExporter для метрик lag/offsets.
+#
+# Namespace создаётся до применения манифестов:
+#   kubectl create namespace kafka
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: controller
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  replicas: 3
+  roles:
+    - controller
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 10Gi
+        class: yc-network-ssd
+        kraftMetadata: shared
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: broker
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  replicas: 3
+  roles:
+    - broker
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 20Gi
+        class: yc-network-ssd
+        kraftMetadata: shared
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: kafka-cluster
+spec:
+  kafka:
+    version: 4.3.2
+    metadataVersion: 4.3-IV0
+    listeners:
+      # Sentry подключается по SASL_PLAINTEXT + SCRAM-SHA-512 (внутри кластера).
+      - name: sasl
+        port: 9092
+        type: internal
+        tls: false
+        authentication:
+          type: scram-sha-512
+    authorization:
+      type: simple
+    config:
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      auto.create.topics.enable: true
+      # Топик snuba-lw-deletions-eap-items держит сообщения до 50 МБ,
+      # поэтому replica.fetch.max.bytes должен быть не меньше.
+      replica.fetch.max.bytes: 67108864
+      message.max.bytes: 52000000
+      num.network.threads: 6
+      num.io.threads: 8
+      socket.send.buffer.bytes: 1048576
+      socket.receive.buffer.bytes: 1048576
+    metricsConfig:
+      type: jmxPrometheusExporter
+      valueFrom:
+        configMapKeyRef:
+          name: kafka-metrics
+          key: kafka-metrics-config.yml
+  entityOperator:
+    topicOperator: {}
+    userOperator: {}
+  kafkaExporter:
+    topicRegex: ".*"
+    groupRegex: ".*"

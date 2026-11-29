@@ -56,17 +56,6 @@ resource "local_file" "write_vmks_values" {
 }
 
 locals {
-  vmstaticscrape_kafka_config = templatefile("${path.module}/k8s/vmstaticscrape-yc-managed-kafka.yaml.tpl", {
-    folder_id = local.folder_id
-  })
-}
-
-resource "local_file" "write_vmstaticscrape_kafka_config" {
-  content  = local.vmstaticscrape_kafka_config
-  filename = "${path.module}/k8s/vmstaticscrape-yc-managed-kafka.yaml"
-}
-
-locals {
   secret_yc_monitoring_api_key = templatefile("${path.module}/k8s/secret-yc-monitoring-api-key.yaml.tpl", {
     monitoring_api_key = yandex_iam_service_account_api_key.monitoring_api_key.secret_key
   })

@@ -1,0 +1,45 @@
+# Автоскейлинг консьюмера событий по Kafka lag.
+#
+# Sentry обрабатывает ошибки конвейером relay → Kafka (ingest-events) →
+# `sentry-ingest-consumer-events`. Лаг этой группы — прямой показатель того,
+# что консьюмер не успевает за потоком событий, поэтому именно по нему и
+# скейлим. Метрику отдаёт kafka-exporter Strimzi (`kafka_consumergroup_lag`),
+# её скрейпит VMAgent (§7.1), а KEDA читает из VMSingle.
+#
+# Группа `taskworker-ingest` в Kafka больше не существует: задачи воркеров
+# Sentry 36 идут через taskbroker, поэтому старый триггер по её лагу никогда
+# бы не сработал.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ingest-consumer-events
+  namespace: sentry
+spec:
+  scaleTargetRef:
+    name: sentry-ingest-consumer-events
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  pollingInterval: 30
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 60
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        query: >-
+          sum(kafka_consumergroup_lag{
+            consumergroup="ingest-consumer",
+            topic="ingest-events"
+          })
+        threshold: "5000"
+        activationThreshold: "500"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "80"

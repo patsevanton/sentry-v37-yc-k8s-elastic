@@ -4,15 +4,16 @@
 
 Статья описывает процесс развёртывания Sentry v36.1.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
-- Инфраструктура через Terraform (K8S, Kafka, PostgreSQL, Object Storage, VPC).
+- Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
+- Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `replication.factor=3`) — вместо Yandex Managed Kafka.
 - ~~Elasticsearch 9.x через ECK Operator для nodestore~~ (перенесено в `backup/`, не используется — nodestore настроен на стандартный бэкенд Sentry).
 - Sentry в Kubernetes через Helm-чарт.
 - S3 filestore (Yandex Object Storage) для артефактов Sentry (debug-символы, source maps).
 - KEDA — автоскейлинг воркеров Sentry по накоплению сообщений в Kafka-очередях.
 - VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana, vmalert, node-exporter, kube-state-metrics).
 - Мониторинг Sentry через Prometheus exporter.
-- Мониторинг Yandex Managed Kafka в Grafana (VMStaticScrape + дашборд).
+- Мониторинг Strimzi Kafka в Grafana (JMX Prometheus Exporter и Kafka Exporter через VMPodScrape).
 - Демо-клиенты Sentry (Python/FastAPI, Node.js/Express) и загрузка source maps.
 
 ## Применение через Terraform (корень репозитория)
@@ -191,7 +192,7 @@ echo "http://grafana.$(terraform output -raw ingress_public_ip).sslip.io"
 
 ### 4. KEDA (автоскейлинг по Kafka lag)
 
-Для автоскейлинга воркеров Sentry по накоплению сообщений в Kafka-очередях установите [KEDA](https://keda.sh/) в отдельный namespace.
+Для автоскейлинга консьюмеров Sentry по накоплению сообщений в Kafka-очередях установите [KEDA](https://keda.sh/) в отдельный namespace.
 
 ```bash
 helm repo add kedacore https://kedacore.github.io/charts
@@ -210,7 +211,13 @@ kubectl -n keda get pods
 kubectl get crd | grep "keda.sh"
 ```
 
-После установки можно добавлять `ScaledObject` для нужных deployment/statefulset (например, ingest-consumer-ов), с триггером Kafka lag.
+Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Применяется после установки Sentry (§6) и мониторинга (§3, §7.1):
+
+```bash
+kubectl apply -f k8s/keda-ingest-consumer-events.yaml
+kubectl -n sentry get scaledobject
+kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
+```
 
 ### 4.2. S3 filestore (Yandex Object Storage)
 
@@ -225,26 +232,79 @@ filestore:
 
 
 
+### 4.3. Kafka на Strimzi
+
+Yandex Managed Kafka больше не используется: Kafka живёт в том же кластере через [Strimzi](https://strimzi.io/). Манифесты — в [k8s/strimzi/](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/tree/master/k8s/strimzi):
+
+| Файл | Что создаёт |
+|------|-------------|
+| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 20 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, Kafka Exporter |
+| `kafka-user.yaml` | `KafkaUser` `sentry` (SCRAM-SHA-512, ACL на все топики/группы) |
+| `kafka-pdb.yaml` | PodDisruptionBudget `minAvailable: 2` для брокеров и контроллеров |
+| `kafka-metrics-configmap.yaml` | Конфиг JMX Prometheus Exporter для брокеров |
+| `vmscrape-kafka.yaml` | VMPodScrape: JMX-метрики брокеров/контроллеров, Kafka Exporter, метрики оператора |
+
+1. Установите оператор (namespace `strimzi`):
+
+```bash
+helm repo add strimzi https://strimzi.io/charts/
+helm repo update
+kubectl create namespace strimzi
+helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator \
+  --version 1.3.1 \
+  -n strimzi \
+  --set watchAnyNamespace=true \
+  --wait --timeout=10m
+```
+
+2. Создайте namespace и примените манифесты:
+
+```bash
+kubectl create namespace kafka
+kubectl apply -f k8s/strimzi/kafka-metrics-configmap.yaml
+kubectl apply -f k8s/strimzi/kafka.yaml
+kubectl apply -f k8s/strimzi/kafka-user.yaml
+kubectl apply -f k8s/strimzi/kafka-pdb.yaml
+```
+
+3. Дождитесь готовности кластера:
+
+```bash
+kubectl -n kafka get kafka kafka-cluster -w
+kubectl -n kafka get pods
+```
+
+В колонке `READY` должно быть `True`, `METADATA STATE` — `KRaft`. Тома Kafka создаются в `yc-network-ssd`.
+
+4. Метрики Kafka в VictoriaMetrics (после §3):
+
+```bash
+kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml
+kubectl -n vmks get vmpodscrape
+```
+
 ### 5. Kafka credentials (Secret для внешнего Kafka)
 
-Так как используем внешнюю Kafka (Yandex Managed Kafka), чарт Sentry ожидает Secret с credentials для SASL-аутентификации. В `values_sentry.yaml` задано `externalKafka.sasl.existingSecret: "kafka-credentials"` — этот Secret должен существовать в namespace `sentry` **до** запуска `helm upgrade --install sentry`, иначе Job `sentry-kafka-provisioning` завершится ошибкой `secret "kafka-credentials" not found`.
+Чарт Sentry ожидает Secret `kafka-credentials` в namespace `sentry`: в `values_sentry.yaml` задано `externalKafka.sasl.existingSecret: "kafka-credentials"`. Secret должен существовать **до** `helm upgrade --install sentry`, иначе Job `sentry-kafka-provisioning` упадёт с `secret "kafka-credentials" not found`.
 
-Ключи Secret соответствуют секции `externalKafka.sasl.existingSecretKeys` в values:
-- `mechanism` — механизм SASL (например, `SCRAM-SHA-512`)
-- `username` — имя пользователя Kafka
-- `password` — пароль Kafka
-
-Если credentials уже есть в Terraform outputs:
+Пароль генерирует User Operator Strimzi и кладёт в Secret `kafka/sentry` (ключи `username` и `password`). Перенесите его в namespace `sentry` с ключами, которых ждёт `externalKafka.sasl.existingSecretKeys`:
 
 ```bash
 kubectl create namespace sentry
-kafka_user=$(terraform output -raw managed_kafka_user)
-kafka_password=$(terraform output -raw managed_kafka_password)
+kafka_user=$(kubectl -n kafka get secret sentry -o jsonpath='{.data.username}' | base64 -d)
+kafka_password=$(kubectl -n kafka get secret sentry -o jsonpath='{.data.password}' | base64 -d)
 kubectl -n sentry create secret generic kafka-credentials \
   --from-literal=mechanism='SCRAM-SHA-512' \
   --from-literal=username="${kafka_user}" \
   --from-literal=password="${kafka_password}"
 ```
+
+Ключи Secret соответствуют секции `externalKafka.sasl.existingSecretKeys` в values:
+- `mechanism` — механизм SASL (`SCRAM-SHA-512`)
+- `username` — имя пользователя Kafka (`sentry`)
+- `password` — пароль Kafka
+
+Bootstrap-адрес, который Sentry получает из `values_sentry.yaml`: `kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092`.
 
 ### 5.1. PostgreSQL credentials (Secret для Managed PostgreSQL)
 
@@ -255,7 +315,7 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 
 ### 6. Установка Sentry
 
-**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя (Yandex Managed Kafka); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4–§5** (KEDA + репозиторий Helm + Kafka credentials), **§5.1** (PostgreSQL credentials), затем команду ниже.
+**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя по отношению к чарту — это Strimzi в namespace `kafka` (§4.3); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4** (KEDA), **§4.3** (Strimzi Kafka), **§5** (Kafka credentials из Secret'а User Operator'а), **§5.1** (PostgreSQL credentials), затем команду ниже.
 
 Установка с `values_sentry.yaml` (генерируется из [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl) через `terraform apply`): в файле заданы параметры ClickHouse из k8s-сервиса.
 
@@ -280,27 +340,27 @@ echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
 **Relay** и **taskbroker** отдельно не настраиваются.
 
 
-#### TODO проверить HPA taskworker-ingest
+#### Автоскейлинг ingest-consumer-events (KEDA ScaledObject)
 
-
-#### Автоскейлинг taskworker-ingest (KEDA ScaledObject)
-
-После установки Sentry и KEDA примените манифест [k8s/keda-taskworker-ingest.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/keda-taskworker-ingest.yaml) — `ScaledObject` для `sentry-taskworker-ingest` с триггером Kafka lag:
+После установки Sentry, KEDA (§4) и скрейпов Kafka (§7.1) примените манифест [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/keda-ingest-consumer-events.yaml) — `ScaledObject` для `sentry-ingest-consumer-events` с триггером по Kafka lag:
 
 ```bash
-kubectl apply -f k8s/keda-taskworker-ingest.yaml
+kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 ```
 
-- **minReplicaCount:** 1, **maxReplicaCount:** 8
-- **Триггер:** `kafka_group_topic_partition_lag` (группа `taskworker-ingest`, топик `taskworker-ingest`) — запрос к VictoriaMetrics (§3)
-- **threshold:** 1000 (порог масштабирования), **activationThreshold:** 100 (порог «пробуждения» из 0→1)
-- **pollingInterval:** 30 сек, **cooldownPeriod:** 600 сек (10 мин)
+- **minReplicaCount:** 1, **maxReplicaCount:** 6
+- **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle (§7.1). Порог `5000`, activation-порог `500`
+- **Второй триггер:** CPU, 80% utilization
+- **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
 
 Проверка:
 
 ```bash
-kubectl -n sentry get scaledobject taskworker-ingest
+kubectl -n sentry get scaledobject ingest-consumer-events
+kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
 ```
+
+> Триггер по группе `taskworker-ingest` убран: в Sentry 36 задачи воркеров идут через taskbroker, а не через Kafka, поэтому лаг этой группы ничего не показывает.
 
 ### 7. Мониторинг Sentry (Prometheus exporter)
 
@@ -342,35 +402,34 @@ LB_IP=$(terraform output -raw ingress_public_ip)
 curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/query?query=sentry_open_issue_events" | python3 -m json.tool
 ```
 
-### 7.1. Мониторинг Yandex Managed Kafka в Grafana
+### 7.1. Мониторинг Strimzi Kafka в Grafana
 
-Для Managed Kafka в Yandex Cloud метрики берутся напрямую из Yandex Monitoring endpoint `https://monitoring.api.cloud.yandex.net/monitoring/v2/prometheusMetrics` c параметрами `folderId` и `service=managed-kafka` (официальный export в формате Prometheus).
+Метрики Kafka снимаются прямо с подов Strimzi, без Yandex Monitoring:
 
-Terraform автоматически создаёт сервисный аккаунт `monitoring-viewer-sa` с ролью `monitoring.viewer`, генерирует API-ключ и рендерит два манифеста:
-- [k8s/vmstaticscrape-yc-managed-kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/vmstaticscrape-yc-managed-kafka.yaml) — VMStaticScrape (из шаблона [.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/vmstaticscrape-yc-managed-kafka.yaml.tpl))
-- [k8s/secret-yc-monitoring-api-key.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/secret-yc-monitoring-api-key.yaml) — K8S Secret с bearer-токеном (из шаблона [.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/secret-yc-monitoring-api-key.yaml.tpl))
+- **JMX Prometheus Exporter** (`:9404`, конфиг [k8s/strimzi/kafka-metrics-configmap.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka-metrics-configmap.yaml)) — брокеры и контроллеры;
+- **Kafka Exporter** (`:9404`, `kafkaExporter` в [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka.yaml)) — лаг и offsets консьюмер-групп;
+- **Cluster Operator** — состояние кластера.
 
-Оба файла содержат секреты и добавлены в `.gitignore`. См. [monitoring.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/monitoring.tf). Почему используется API-ключ вместо статического IAM-токена — см. [docs/yc-monitoring-auth.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/yc-monitoring-auth.md).
+Скрейпы описаны в [k8s/strimzi/vmscrape-kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/vmscrape-kafka.yaml). Снимаем по подам (`VMPodScrape`), а не по сервисам: JMX-порт `9404` есть у подов, но сервис `*-brokers` его не публикует.
 
-1. Примените K8S Secret (содержит API-ключ, сгенерирован Terraform):
-
-```bash
-kubectl apply -f k8s/secret-yc-monitoring-api-key.yaml
-```
-
-2. Примените VMStaticScrape (содержит `folder_id`, сгенерирован Terraform):
+1. Примените скрейпы (namespace `vmks`, где работает VMAgent):
 
 ```bash
-kubectl apply -f k8s/vmstaticscrape-yc-managed-kafka.yaml
+kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml
+kubectl -n vmks get vmpodscrape
 ```
 
-3. Проверьте, что vmagent видит target:
+2. Проверьте, что метрики доходят:
 
 ```bash
-kubectl -n vmks get vmstaticscrape yc-managed-kafka
+curl -s "http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query?query=kafka_consumergroup_lag" | jq '.data.result | length'
 ```
 
-4. Импортируйте дашборд [dashboard/yc-managed-kafka-overview.json](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/dashboard/yc-managed-kafka-overview.json) в Grafana (`Dashboards -> New -> Import`) и выберите datasource Prometheus/VictoriaMetrics.
+Ожидаемые метрики: `kafka_server_*` (JMX), `kafka_consumergroup_lag` и `kafka_topic_partition_current_offset` (Kafka Exporter), `strimzi_*` (оператор).
+
+3. Дашборд для Managed Kafka из Yandex Monitoring больше не нужен и удалён. Для лага достаточно запроса `sum by (consumergroup) (kafka_consumergroup_lag)` в Grafana; готовый дашборд Sentry — `dashboard/sentry-issues-events-overview.json`.
+
+> Сервисный аккаунт `monitoring-viewer-sa` и API-ключ остались в Terraform ([monitoring.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/monitoring.tf), [docs/yc-monitoring-auth.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/yc-monitoring-auth.md)) — их можно переиспользовать для метрик других managed-сервисов Yandex Cloud.
 
 ### 7.2. Мониторинг ClickHouse Operator в Grafana
 
@@ -515,6 +574,7 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 
 - [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`PodChaos`)
 - [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms до ClickHouse на 5 минут (`NetworkChaos`)
+- [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
 
 Применение:
 

@@ -1,5 +1,10 @@
 # Investigation: ISR=1 with `replicationFactor: 3` in External Kafka
 
+> **Статус:** историческое расследование (Managed Kafka, чарт Sentry v30). Сейчас
+> Kafka — Strimzi в кластере (§4.3 README): 3 брокера, `default.replication.factor=3`,
+> `min.insync.replicas=2`, реплики раскладываются оператором. Документ оставлен
+> как объяснение проблемы на Managed Kafka.
+
 ## Summary
 
 When using an **external Kafka** (Managed Kafka) with `provisioning.enabled: true`, the Sentry Helm chart creates all topics with `replicationFactor=3`, but the actual `ISR` (In-Sync Replicas) for each partition remains **1**. This means that all replicas of a topic are placed on the same broker, and the topics are not highly available (HA), despite the declared `replicationFactor: 3`.

@@ -22,5 +22,6 @@ VMAgent (из VictoriaMetrics K8s Stack) читает bearer-токен из K8S
 ## См. также
 
 - [`monitoring.tf`](../monitoring.tf) — создание сервисного аккаунта, API-ключа и K8S Secret.
-- [`k8s/vmstaticscrape-yc-managed-kafka.yaml.tpl`](../k8s/vmstaticscrape-yc-managed-kafka.yaml.tpl) — VMStaticScrape с bearer-аутентификацией.
 - [`k8s/secret-yc-monitoring-api-key.yaml.tpl`](../k8s/secret-yc-monitoring-api-key.yaml.tpl) — шаблон K8S Secret.
+
+> Managed Kafka выведен из проекта (§4.3 README), поэтому VMStaticScrape на `monitoring.api.cloud.yandex.net` удалён. Сервисный аккаунт и API-ключ остались в Terraform — их можно переиспользовать для метрик других managed-сервисов Yandex Cloud.

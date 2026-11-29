@@ -7,8 +7,6 @@ resource "local_file" "write_sentry_config" {
 locals {
   sentry_admin_password = "admin"
 
-  managed_kafka_user_password_effective = var.managed_kafka_user_password != "" ? var.managed_kafka_user_password : random_password.managed_kafka_user_password.result
-
   external_clickhouse_effective = {
     host                   = "clickhouse-sentry-clickhouse.clickhouse.svc.cluster.local"
     tcpPort                = 9000
@@ -24,17 +22,18 @@ locals {
 
   kafka_credentials_secret_name = "kafka-credentials"
 
-  managed_kafka_broker_hosts      = sort([for h in yandex_mdb_kafka_cluster.managed.host : h.name])
-  managed_kafka_bootstrap_servers = join(",", [for host in local.managed_kafka_broker_hosts : "${host}:${var.managed_kafka_port}"])
+  # Kafka — Strimzi в том же кластере (k8s/strimzi/kafka.yaml), внешний
+  # managed-кластер больше не используется. Sentry подключается по внутреннему
+  # listener'у sasl:9092 (SASL_PLAINTEXT + SCRAM-SHA-512), bootstrap-сервис
+  # создаёт оператор Strimzi. Логин и пароль берутся из Secret
+  # kafka-credentials (в него переносится Secret, который создаёт User Operator).
   external_kafka_effective = {
-    cluster = [for host in local.managed_kafka_broker_hosts : {
-      host = host
-      port = var.managed_kafka_port
+    cluster = [{
+      host = "kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local"
+      port = 9092
     }]
     sasl = {
-      mechanism = var.managed_kafka_sasl_mechanism
-      username  = var.managed_kafka_user
-      password  = local.managed_kafka_user_password_effective
+      mechanism = "SCRAM-SHA-512"
     }
     security = {
       protocol = "SASL_PLAINTEXT"
@@ -99,13 +98,6 @@ locals {
     sentry_hooks_active_deadline_seconds = 7200
   })
 
-  kafka_credentials_config = templatefile("${path.module}/k8s/kafka-credentials.yaml.tpl", {
-    secret_name = local.kafka_credentials_secret_name
-    mechanism   = var.managed_kafka_sasl_mechanism
-    username    = var.managed_kafka_user
-    password    = local.managed_kafka_user_password_effective
-  })
-
   managed_pg_credentials_config = templatefile("${path.module}/k8s/managed-pg-credentials.yaml.tpl", {
     secret_name = "managed-pg-credentials"
     password    = local.managed_pg_user_password_effective
@@ -115,12 +107,6 @@ locals {
   #   secret_name = "managed-redis-credentials"
   #   password    = local.managed_redis_password_effective
   # })
-}
-
-resource "local_file" "write_kafka_credentials" {
-  content         = local.kafka_credentials_config
-  filename        = "${path.module}/k8s/kafka-credentials.yaml"
-  file_permission = "0600"
 }
 
 resource "local_file" "write_managed_pg_credentials" {
