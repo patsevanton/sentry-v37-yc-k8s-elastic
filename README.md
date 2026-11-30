@@ -163,6 +163,8 @@ kubectl get crd | grep monitoring.coreos.com
 
 Нужен уже установленный **ingress-nginx** с классом `nginx` или Gateway API.
 
+Terraform ставит ingress-nginx сам (`helm_release.ingress_nginx` в `k8s.tf`) из upstream-чарта `https://kubernetes.github.io/ingress-nginx` версии **4.15.1**. OCI-чарт Yandex Marketplace из `cr.yandex` не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. Образы upstream-чарта лежат в `registry.k8s.io`, который из кластера доступен.
+
 ```bash
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
@@ -287,15 +289,14 @@ kubectl -n vmks get vmpodscrape
 
 Чарт Sentry ожидает Secret `kafka-credentials` в namespace `sentry`: в `values_sentry.yaml` задано `externalKafka.sasl.existingSecret: "kafka-credentials"`. Secret должен существовать **до** `helm upgrade --install sentry`, иначе Job `sentry-kafka-provisioning` упадёт с `secret "kafka-credentials" not found`.
 
-Пароль генерирует User Operator Strimzi и кладёт в Secret `kafka/sentry` (ключи `username` и `password`). Перенесите его в namespace `sentry` с ключами, которых ждёт `externalKafka.sasl.existingSecretKeys`:
+Пароль генерирует User Operator Strimzi и кладёт в Secret `kafka/sentry` (ключ `password`). Ключа `username` в этом Secret нет начиная со Strimzi 1.x — имя пользователя совпадает с именем `KafkaUser` (`sentry`). Соберите Secret в namespace `sentry` с ключами, которых ждёт `externalKafka.sasl.existingSecretKeys`:
 
 ```bash
 kubectl create namespace sentry
-kafka_user=$(kubectl -n kafka get secret sentry -o jsonpath='{.data.username}' | base64 -d)
 kafka_password=$(kubectl -n kafka get secret sentry -o jsonpath='{.data.password}' | base64 -d)
 kubectl -n sentry create secret generic kafka-credentials \
   --from-literal=mechanism='SCRAM-SHA-512' \
-  --from-literal=username="${kafka_user}" \
+  --from-literal=username='sentry' \
   --from-literal=password="${kafka_password}"
 ```
 

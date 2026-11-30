@@ -13,6 +13,7 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
   name: controller
+  namespace: kafka
   labels:
     strimzi.io/cluster: kafka-cluster
 spec:
@@ -39,6 +40,7 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
   name: broker
+  namespace: kafka
   labels:
     strimzi.io/cluster: kafka-cluster
 spec:
@@ -65,6 +67,7 @@ apiVersion: kafka.strimzi.io/v1
 kind: Kafka
 metadata:
   name: kafka-cluster
+  namespace: kafka
 spec:
   kafka:
     version: 4.3.2

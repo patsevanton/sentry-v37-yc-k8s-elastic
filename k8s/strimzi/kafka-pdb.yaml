@@ -10,6 +10,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: kafka-cluster-broker-pdb
+  namespace: kafka
   labels:
     strimzi.io/cluster: kafka-cluster
 spec:
@@ -23,6 +24,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: kafka-cluster-controller-pdb
+  namespace: kafka
   labels:
     strimzi.io/cluster: kafka-cluster
 spec:

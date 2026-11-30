@@ -19,8 +19,9 @@ spec:
     name: sentry-ingest-consumer-events
   minReplicaCount: 1
   maxReplicaCount: 6
-  pollingInterval: 30
-  cooldownPeriod: 300
+  # pollingInterval и cooldownPeriod не заданы намеренно: KEDA 2.21 применяет
+  # их только при minReplicaCount: 0 (scale-to-zero), а с minReplicaCount: 1
+  # они инертны и печатают предупреждение при kubectl apply.
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
