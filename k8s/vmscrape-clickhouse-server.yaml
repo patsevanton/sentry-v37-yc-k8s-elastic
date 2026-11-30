@@ -1,10 +1,9 @@
 # VMServiceScrape для встроенного Prometheus-endpoint ClickHouse.
-# ВНИМАНИЕ: Prometheus-endpoint НЕ включён в ClickHouseInstallation по умолчанию.
-# Для активации добавить settings в spec.configuration (см. todo.md):
-#   prometheus/port: "9363"
-#   prometheus/metrics: "true"
-#   prometheus/events: "true"
-#   prometheus/asynchronous_metrics: "true"
+# Endpoint включён в k8s/clickhouse/clickhouse-installation.yaml
+# (spec.configuration.settings: prometheus/port, prometheus/metrics и т.д.),
+# порт публикует k8s/clickhouse-prometheus-service.yaml.
+# Селектор ниже ищет Service по метке clickhouse.altinity.com/chi —
+# без неё на Service скрейп молча не находит цель и метрик ClickHouse нет.
 # Манифест размещается в namespace vmks (где работает VMAgent из VictoriaMetrics K8s Stack).
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape

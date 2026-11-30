@@ -8,6 +8,10 @@ kind: Service
 metadata:
   name: clickhouse-prometheus
   namespace: clickhouse
+  # Метка нужна VMServiceScrape clickhouse-server (namespace vmks):
+  # он выбирает Service'ы по этому label.
+  labels:
+    clickhouse.altinity.com/chi: sentry-clickhouse
 spec:
   clusterIP: None
   selector:
