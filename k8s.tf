@@ -183,10 +183,14 @@ provider "helm" {
   }
 }
 
+# Upstream-чарт вместо OCI из cr.yandex: cr.yandex периодически недоступен
+# (TCP timeout), из-за чего Terraform не может скачать чарт. Образы чарта
+# лежат в registry.k8s.io, который из кластера доступен.
 resource "helm_release" "ingress_nginx" {
   name             = "ingress-nginx"
-  chart            = "oci://cr.yandex/yc-marketplace/yandex-cloud/ingress-nginx/chart/ingress-nginx"
-  version          = "4.13.0"
+  repository       = "https://kubernetes.github.io/ingress-nginx"
+  chart            = "ingress-nginx"
+  version          = "4.15.1"
   namespace        = "ingress-nginx"
   create_namespace = true
 
