@@ -1,6 +1,6 @@
 # Образ: соберите и поменяйте image при необходимости, например:
-#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0 -f demo/demo-nodejs/Dockerfile demo/demo-nodejs
-#   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0
+#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.51.2 -f demo/demo-nodejs/Dockerfile demo/demo-nodejs
+#   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.51.2
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.7.0
+          image: ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-node-1.51.2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
