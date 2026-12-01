@@ -67,8 +67,10 @@ redis:
         cpu: 250m
         memory: 128Mi
       limits:
+        # Redis — буфер событий Sentry. Если Kafka недоступна, буфер растёт,
+        # и при лимите 1Gi под ловил OOMKilled (AOF доходил до ~1 ГБ).
         cpu: 1000m
-        memory: 1Gi
+        memory: 2Gi
   replica:
     resources:
       requests:
@@ -76,7 +78,7 @@ redis:
         memory: 128Mi
       limits:
         cpu: 1000m
-        memory: 1Gi
+        memory: 2Gi
 %{ if external_redis_enabled ~}
 externalRedis:
   host: "${external_redis.host}"

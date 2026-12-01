@@ -237,7 +237,7 @@ Yandex Managed Kafka больше не используется: Kafka живё�
 
 | Файл | Что создаёт |
 |------|-------------|
-| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 20 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, Kafka Exporter |
+| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 20 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, ограниченное хранение (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию), Kafka Exporter |
 | `kafka-user.yaml` | `KafkaUser` `sentry` (SCRAM-SHA-512, ACL на все топики/группы) |
 | `kafka-pdb.yaml` | PodDisruptionBudget `minAvailable: 2` для брокеров и контроллеров |
 | `kafka-metrics-configmap.yaml` | Конфиг JMX Prometheus Exporter для брокеров |
@@ -274,6 +274,8 @@ kubectl -n kafka get pods
 ```
 
 В колонке `READY` должно быть `True`, `METADATA STATE` — `KRaft`. Тома Kafka создаются в `yc-network-ssd`.
+
+> **Хранение в Kafka ограничено.** Топики не хранятся неделю (дефолт Kafka): в `kafka.yaml` заданы `log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию и сегмент 128 MiB. Kafka — транзитный буфер перед ClickHouse, а демо-клиенты шлют события круглосуточно: без этих лимитов тома брокеров (20 GiB) переполнялись за ~17 часов, брокеры падали с `No space left on device`, и вместе с ними ложился весь ingest Sentry.
 
 4. Метрики Kafka в VictoriaMetrics (после §3):
 
