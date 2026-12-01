@@ -71,7 +71,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
     }
 
     boot_disk {
-      type = "network-hdd"
+      type = "network-ssd"
       size = 65
     }
 
@@ -115,7 +115,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
     }
 
     boot_disk {
-      type = "network-hdd"
+      type = "network-ssd"
       size = 65
     }
 
@@ -131,8 +131,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # В зоне ru-central1-e квота на network-hdd — 20 GiB, поэтому диск узла
-  # выделяется из квоты network-ssd. Максимум 2 узла: квота зоны — 8 vCPU.
+  # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
+  # Максимум 2 узла в E: квота зоны — 8 vCPU.
   scale_policy {
     auto_scale {
       min     = 1
