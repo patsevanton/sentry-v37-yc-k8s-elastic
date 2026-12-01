@@ -24,7 +24,7 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в E — 4 vCPU, 20 GiB RAM, autoscale 1–2 узла, диск узла `network-ssd` 65 GiB.
+- Node group в A, D и E — 4 vCPU, 20 GiB RAM, autoscale 1–3 узла в A/D и 1–2 в E, диск узла `network-ssd` 65 GiB. HDD в зоне E не выделяют, поэтому SSD используется во всех зонах.
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Managed PostgreSQL — два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
