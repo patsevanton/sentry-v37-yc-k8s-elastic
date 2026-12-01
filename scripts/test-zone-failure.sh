@@ -1,0 +1,591 @@
+#!/usr/bin/env bash
+# Тест отказа зоны: останавливает узел одной зоны и проверяет, что стенд
+# Sentry переживает потерю. Сценарий разрушительный — только для стенда.
+#
+# Что делает:
+#   1. снимает раскладку подов по зонам и состояние компонентов до отказа;
+#   2. останавливает ВМ узла выбранной зоны (`yc compute instance stop`);
+#   3. ждёт `NotReady`, замеряет недоступность Sentry по HTTP, число живых
+#      реплик ClickHouse, кворум Keeper и готовых брокеров Kafka;
+#   4. ждёт, пока managed node group пересоздаст узел и поды вернутся;
+#   5. пишет report.md и report.json в artifacts/zone-failure-<время>/.
+#
+# Остановка узла — не drain: поды не вытесняются, а теряют узел. Именно это и
+# проверяется. Возврат узла делает managed node group (auto repair), поэтому
+# отдельный `yc compute instance start` обычно не нужен.
+#
+# Требования: kubectl с контекстом стенда, yc, jq, curl, terraform (для URL
+# Sentry). Стенд должен быть одноразовым: остановка узла роняет часть подов.
+#
+# Использование:
+#   ./scripts/test-zone-failure.sh --zone ru-central1-a
+#   ./scripts/test-zone-failure.sh --zone ru-central1-e --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
+#
+# Переменные:
+#   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
+#   CH_CLUSTER          — имя кластера ClickHouse (по умолчанию sentry-cluster)
+#   PG_CLUSTER          — имя кластера Managed PostgreSQL (по умолчанию sentry-pg-managed)
+#   ZONE_POLL_INTERVAL  — шаг опроса в секундах (по умолчанию 10)
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+ZONE=""
+NODE=""
+WAIT_TIMEOUT="${ZONE_WAIT_TIMEOUT:-1800}"
+POLL_INTERVAL="${ZONE_POLL_INTERVAL:-10}"
+ASSUME_YES=false
+RESTORE=true
+ARTIFACTS_ROOT="${ZONE_FAILURE_ARTIFACTS_DIR:-artifacts}"
+CH_CLUSTER="${CH_CLUSTER:-sentry-cluster}"
+PG_CLUSTER="${PG_CLUSTER:-sentry-pg-managed}"
+
+usage() {
+  sed -n '2,40p' "$0" | sed -n 's/^# \{0,1\}//p'
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --zone) ZONE="${2:-}"; shift 2 ;;
+    --node) NODE="${2:-}"; shift 2 ;;
+    --wait-timeout) WAIT_TIMEOUT="${2:-}"; shift 2 ;;
+    --poll-interval) POLL_INTERVAL="${2:-}"; shift 2 ;;
+    --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
+    --no-restore) RESTORE=false; shift ;;
+    --yes) ASSUME_YES=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ERROR: неизвестный аргумент: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+log() {
+  printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"
+}
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || die "не найдена утилита $1"
+}
+
+need kubectl
+need yc
+need jq
+need curl
+
+kubectl cluster-info >/dev/null 2>&1 || die "kubectl не видит кластер (проверьте KUBECONFIG и доступность мастера)"
+
+# --- выбор узла -------------------------------------------------------------
+
+mapfile -t zones < <(
+  kubectl get nodes -o json |
+    jq -r '[.items[].metadata.labels["topology.kubernetes.io/zone"]] | unique | .[]'
+)
+if [[ ${#zones[@]} -eq 0 ]]; then
+  die "у узлов нет метки topology.kubernetes.io/zone"
+fi
+
+if [[ -z "${ZONE}" ]]; then
+  die "не задана зона. Доступны: ${zones[*]}; укажите --zone"
+fi
+
+found=false
+for zone in "${zones[@]}"; do
+  [[ "${zone}" == "${ZONE}" ]] && found=true
+done
+if [[ "${found}" != true ]]; then
+  die "зоны ${ZONE} нет среди зон узлов: ${zones[*]}"
+fi
+
+mapfile -t zone_nodes < <(
+  kubectl get nodes -l "topology.kubernetes.io/zone=${ZONE}" -o json |
+    jq -r '.items[].metadata.name'
+)
+if [[ ${#zone_nodes[@]} -eq 0 ]]; then
+  die "в зоне ${ZONE} нет узлов"
+fi
+if [[ -z "${NODE}" ]]; then
+  if [[ ${#zone_nodes[@]} -gt 1 ]]; then
+    die "в зоне ${ZONE} несколько узлов (${zone_nodes[*]}): укажите --node"
+  fi
+  NODE="${zone_nodes[0]}"
+else
+  matches=false
+  for candidate in "${zone_nodes[@]}"; do
+    [[ "${candidate}" == "${NODE}" ]] && matches=true
+  done
+  if [[ "${matches}" != true ]]; then
+    die "узел ${NODE} не в зоне ${ZONE}"
+  fi
+fi
+
+provider_id="$(kubectl get node "${NODE}" -o jsonpath='{.spec.providerID}' || true)"
+instance_id="${provider_id#yandex://}"
+if [[ -z "${instance_id}" || "${instance_id}" == "${provider_id}" ]]; then
+  die "не удалось получить id инстанса из providerID узла ${NODE}: '${provider_id}'"
+fi
+
+# --- сбор состояния ---------------------------------------------------------
+
+sentry_url() {
+  local url="${SENTRY_URL:-}" ip
+  if [[ -z "${url}" ]]; then
+    ip="$(terraform output -raw ingress_public_ip 2>/dev/null || true)"
+    if [[ -z "${ip}" ]]; then
+      ip="$(kubectl -n ingress-nginx get svc ingress-nginx-controller \
+        -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+    fi
+    [[ -n "${ip}" ]] && url="http://sentry.${ip}.sslip.io"
+  fi
+  printf '%s' "${url}"
+}
+
+SENTRY_URL_RESOLVED="$(sentry_url)"
+[[ -n "${SENTRY_URL_RESOLVED}" ]] || log "WARN: адрес Sentry не определён, HTTP-проверка будет пропущена"
+
+# Раскладка подов: namespace, под, узел, зона, фаза.
+pod_zone_table() {
+  local nodes_json
+  nodes_json="$(kubectl get nodes -o json)"
+  kubectl get pods -A -o json | jq -r --argjson nodes "${nodes_json}" '
+    ($nodes.items | INDEX(.metadata.name)
+     | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
+    | .items[]
+    | select(.metadata.namespace != "kube-system")
+    | select(.metadata.deletionTimestamp == null)
+    | [.metadata.namespace, .metadata.name, (.spec.nodeName // "-"),
+       ($zones[.spec.nodeName] // "-"), .status.phase] | @tsv'
+}
+
+zone_counts() {
+  awk -F'\t' '{print $1 "\t" $4}' | sort | uniq -c |
+    awk '{printf "%s/%s=%s ", $2, $3, $1} END {print ""}'
+}
+
+ch_pod() {
+  kubectl -n clickhouse get pods -l clickhouse.altinity.com/chi=sentry-clickhouse -o json 2>/dev/null |
+    jq -r --arg node "${NODE}" '
+      .items[]
+      | select(.status.phase == "Running")
+      | select(.spec.nodeName != $node)
+      | select(all(.status.containerStatuses[]?; .ready))
+      | .metadata.name' 2>/dev/null | head -1
+}
+
+ch_query() {
+  local pod
+  pod="$(ch_pod)"
+  [[ -n "${pod}" ]] || return 1
+  kubectl -n clickhouse exec "${pod}" -c clickhouse -- \
+    clickhouse-client --query "$1" 2>/dev/null
+}
+
+# Живые реплики шарда: сколько хостов кластера отвечает без ошибок связи.
+ch_alive_replicas() {
+  ch_query "SELECT count() FROM system.clusters WHERE cluster = '${CH_CLUSTER}' AND errors_count = 0"
+}
+
+# Кворум Keeper: запрос к system.zookeeper проходит, только пока он есть.
+keeper_ok() {
+  local value
+  value="$(ch_query "SELECT count() FROM system.zookeeper WHERE path = '/'")"
+  [[ -n "${value}" ]]
+}
+
+kafka_pool_ready() {
+  local pool="$1"
+  kubectl -n kafka get pods -l "strimzi.io/pool-name=${pool}" -o json 2>/dev/null |
+    jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length'
+}
+
+kafka_under_replicated() {
+  local pod metrics
+  pod="$(kubectl -n kafka get pods -l strimzi.io/pool-name=broker \
+    --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"
+  [[ -n "${pod}" ]] || return 0
+  metrics="$(kubectl get --raw \
+    "/api/v1/namespaces/kafka/pods/${pod}:9404/proxy/metrics" 2>/dev/null || true)"
+  [[ -n "${metrics}" ]] || return 0
+  awk '/^kafka_server_replicamanager_underreplicatedpartitions/ {printf "%d", $2; exit}' <<<"${metrics}"
+}
+
+pg_hosts() {
+  yc managed-postgresql cluster list-hosts --cluster-name "${PG_CLUSTER}" --format json 2>/dev/null |
+    jq -r '[.[] | "\(.name // .fqdn)=\(.health // "?")/\(.role // "?")"] | join(" ")' 2>/dev/null || true
+}
+
+instance_status() {
+  yc compute instance get --id "${instance_id}" --format json 2>/dev/null |
+    jq -r '.status // empty' 2>/dev/null || true
+}
+
+# Узел мог быть пересоздан группой узлов под другим именем, поэтому ждём
+# Ready-узел в зоне, а не конкретный node.
+zone_ready_nodes() {
+  kubectl get nodes -l "topology.kubernetes.io/zone=${ZONE}" -o json 2>/dev/null |
+    jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length' 2>/dev/null ||
+    echo 0
+}
+
+zone_node_names() {
+  kubectl get nodes -l "topology.kubernetes.io/zone=${ZONE}" \
+    -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true
+}
+
+sentry_code() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${SENTRY_URL_RESOLVED}/" 2>/dev/null)" || true
+  printf '%s' "${code:-000}"
+}
+
+sentry_status() {
+  [[ -n "${SENTRY_URL_RESOLVED}" ]] || { printf 'skip'; return 0; }
+  [[ "${SENTRY_BASELINE_OK}" == true ]] || { printf 'skip'; return 0; }
+  sentry_code
+}
+
+sentry_ok() {
+  local code
+  code="$(sentry_status)"
+  [[ "${code}" == "200" || "${code}" == "301" || "${code}" == "302" ]]
+}
+
+# Если Sentry не отвечает ещё до опыта, ждать его восстановления бессмысленно:
+# проверка помечается skip, чтобы прогон не висел до таймаута.
+SENTRY_BASELINE_OK=false
+if [[ -n "${SENTRY_URL_RESOLVED}" ]]; then
+  if [[ "$(sentry_code)" == "200" || "$(sentry_code)" == "301" || "$(sentry_code)" == "302" ]]; then
+    SENTRY_BASELINE_OK=true
+  else
+    log "WARN: Sentry ${SENTRY_URL_RESOLVED} не отвечает до теста — HTTP-проверка пропускается"
+  fi
+fi
+
+snapshot() {
+  local file="$1"
+  {
+    echo "### $(date -u +%FT%TZ)"
+    echo
+    echo "Sentry: ${SENTRY_URL_RESOLVED:-n/a} -> HTTP $(sentry_status)"
+    echo
+    echo "Реплики ClickHouse (живых из 3): $(ch_alive_replicas || echo n/a)"
+    echo "Кворум Keeper: $(keeper_ok && echo ok || echo fail)"
+    echo "Брокеры Kafka (Ready из 3): $(kafka_pool_ready broker || echo n/a)"
+    echo "Контроллеры Kafka (Ready из 3): $(kafka_pool_ready controller || echo n/a)"
+    echo "Kafka under-replicated partitions: $(kafka_under_replicated || echo n/a)"
+    echo "PostgreSQL: $(pg_hosts || echo n/a)"
+    echo
+    echo "Поды по зонам (namespace/зона=количество):"
+    pod_zone_table | zone_counts
+    echo
+    echo "Поды зоны ${ZONE}:"
+    pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone {printf "- %s/%s %s\n", $1, $2, $5}'
+    echo
+  } >>"${file}"
+}
+
+# Раскладка одного набора подов по зонам: "ru-central1-a=1 ru-central1-d=1 ..."
+spread_counts() {
+  local namespace="$1" selector="$2" nodes_json
+  nodes_json="$(kubectl get nodes -o json 2>/dev/null)"
+  kubectl -n "${namespace}" get pods -l "${selector}" -o json 2>/dev/null |
+    jq -r --argjson nodes "${nodes_json}" '
+      ($nodes.items | INDEX(.metadata.name)
+       | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
+      | [.items[] | ($zones[.spec.nodeName] // "?")]
+      | group_by(.) | map("\(.[0])=\(length)") | join(" ")' 2>/dev/null || true
+}
+
+warn_spread() {
+  local namespace="$1" selector="$2" name="$3" counts
+  counts="$(spread_counts "${namespace}" "${selector}")"
+  if [[ -z "${counts}" ]]; then
+    log "WARN: не удалось определить раскладку ${name}"
+    return 0
+  fi
+  if grep -Eq '=[2-9]|=[1-9][0-9]' <<<"${counts}"; then
+    log "WARN: ${name} разложен не 1/1/1 (${counts}): отказ зоны с двумя подами может уронить кворум"
+  else
+    log "${name} по зонам: ${counts}"
+  fi
+}
+
+warn_spread clickhouse clickhouse.altinity.com/chi=sentry-clickhouse ClickHouse
+warn_spread clickhouse clickhouse-keeper.altinity.com/chk=clickhouse-keeper Keeper
+warn_spread kafka strimzi.io/pool-name=broker "Kafka broker"
+warn_spread kafka strimzi.io/pool-name=controller "Kafka controller"
+
+if [[ "${ASSUME_YES}" != true ]]; then
+  cat >&2 <<EOF
+Будет остановлен узел зоны ${ZONE}:
+  node:  ${NODE}
+  ВМ:    ${instance_id}
+
+Поды этой зоны потеряют узел. Возврат узла делает managed node group.
+EOF
+  if [[ -t 0 ]]; then
+    read -r -p "Продолжить? [y/N] " answer
+    [[ "${answer}" == "y" || "${answer}" == "Y" ]] || die "отменено"
+  else
+    die "нужен флаг --yes (нет TTY для подтверждения)"
+  fi
+fi
+
+# --- отчёт ------------------------------------------------------------------
+
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+REPORT_DIR="${ARTIFACTS_ROOT}/zone-failure-${RUN_ID}"
+mkdir -p "${REPORT_DIR}"
+REPORT_MD="${REPORT_DIR}/report.md"
+REPORT_JSON="${REPORT_DIR}/report.json"
+LOG="${REPORT_DIR}/snapshot.log"
+
+: >"${LOG}"
+STARTED_AT="$(date -u +%FT%TZ)"
+START_EPOCH="$(date +%s)"
+elapsed() {
+  echo "$(( $(date +%s) - START_EPOCH ))"
+}
+
+log "Отчёт: ${REPORT_DIR}"
+log "Снимаю состояние до отказа"
+snapshot "${LOG}"
+
+ch_before="$(ch_alive_replicas || true)"
+brokers_before="$(kafka_pool_ready broker || true)"
+pods_in_zone_before="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
+
+# --- отказ ------------------------------------------------------------------
+
+log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
+yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
+  die "yc compute instance stop завершился ошибкой — проверьте ВМ ${instance_id}"
+
+t_notready=""
+t_stopped=""
+t_sentry_fail=""
+t_ch_degraded=""
+t_node_ready=""
+t_pods_running=""
+t_sentry_ok=""
+t_kafka_ok=""
+t_urfz_zero=""
+
+deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
+while [[ $(date +%s) -lt ${deadline} ]]; do
+  now="$(elapsed)"
+
+  zone_ready="$(zone_ready_nodes)"
+  if [[ "${zone_ready}" -eq 0 && -z "${t_notready}" ]]; then
+    t_notready="${now}"
+  fi
+
+  if [[ -z "${t_stopped}" ]]; then
+    status="$(instance_status)"
+    # Пустой статус — ВМ уже удалена и пересоздаётся группой узлов.
+    if [[ "${status}" == "STOPPED" || -z "${status}" ]]; then
+      t_stopped="${now}"
+    fi
+  fi
+
+  code="$(sentry_status)"
+  if [[ "${code}" != "200" && "${code}" != "301" && "${code}" != "302" && -z "${t_sentry_fail}" && "${code}" != "skip" ]]; then
+    t_sentry_fail="${now}"
+  fi
+  if sentry_ok && [[ -z "${t_sentry_ok}" && -n "${t_notready}" ]]; then
+    t_sentry_ok="${now}"
+  fi
+
+  replicas_now="$(ch_alive_replicas || true)"
+  if [[ -n "${replicas_now}" && "${replicas_now}" -lt 3 && -z "${t_ch_degraded}" ]]; then
+    t_ch_degraded="${now}"
+  fi
+
+  if [[ "$(kafka_pool_ready broker || echo 0)" -ge 2 && -z "${t_kafka_ok}" ]]; then
+    t_kafka_ok="${now}"
+  fi
+
+  zone_running="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
+  if [[ "${zone_ready}" -ge 1 && "${zone_running}" -ge "${pods_in_zone_before}" && -z "${t_pods_running}" ]]; then
+    t_pods_running="${now}"
+  fi
+  if [[ "${zone_ready}" -ge 1 && -z "${t_node_ready}" ]]; then
+    t_node_ready="${now}"
+  fi
+
+  ur="$(kafka_under_replicated || true)"
+  if [[ -n "${ur}" && "${ur}" == "0" && -z "${t_urfz_zero}" ]]; then
+    t_urfz_zero="${now}"
+  fi
+
+  if [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -z "${t_sentry_fail}" ]] || \
+     [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -n "${t_sentry_ok}" ]]; then
+    if [[ "${SENTRY_BASELINE_OK}" == true ]]; then
+      log "Восстановление полное: узел Ready, поды зоны Running, Sentry отвечает"
+    else
+      log "Восстановление полное: узел Ready, поды зоны Running (Sentry не проверялся)"
+    fi
+    break
+  fi
+  if [[ "${RESTORE}" != true && -n "${t_notready}" && "${now}" -ge 60 ]]; then
+    log "--no-restore: замер отказа снят, ждать возврата узла не буду"
+    break
+  fi
+
+  sleep "${POLL_INTERVAL}"
+done
+
+# Если группа узлов не пересоздала ВМ, возвращаем её сами: иначе стенд
+# останется без зоны до ручного вмешательства.
+restore_action="none"
+if [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
+  status="$(instance_status)"
+  if [[ "${status}" == "STOPPED" ]]; then
+    log "Узел сам не вернулся, запускаю ВМ ${instance_id}"
+    if yc compute instance start --id "${instance_id}" >/dev/null 2>&1; then
+      restore_action="started"
+    else
+      restore_action="start_failed"
+    fi
+  elif [[ -z "${status}" ]]; then
+    restore_action="recreated_by_node_group"
+  else
+    restore_action="${status}"
+  fi
+  restore_deadline=$(( $(date +%s) + 600 ))
+  while [[ $(date +%s) -lt ${restore_deadline} ]]; do
+    if [[ "$(zone_ready_nodes)" -ge 1 ]]; then
+      t_node_ready="${t_node_ready:-$(elapsed)}"
+      break
+    fi
+    sleep "${POLL_INTERVAL}"
+  done
+fi
+node_names_after="$(zone_node_names)"
+
+log "Снимаю состояние после отказа"
+snapshot "${LOG}"
+
+code_after="$(sentry_status)"
+ch_after="$(ch_alive_replicas || true)"
+brokers_after="$(kafka_pool_ready broker || true)"
+controllers_after="$(kafka_pool_ready controller || true)"
+zone_running_after="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
+ur_after="$(kafka_under_replicated || true)"
+keeper_after="$(keeper_ok && echo ok || echo fail)"
+sentry_ok_after=false
+sentry_ok && sentry_ok_after=true
+finished_at="$(date -u +%FT%TZ)"
+duration="$(elapsed)"
+
+cat >"${REPORT_JSON}" <<EOF
+{
+  "run": {
+    "started_at": "${STARTED_AT}",
+    "finished_at": "${finished_at}",
+    "zone": "${ZONE}",
+    "node": "${NODE}",
+    "nodes_in_zone_after": "${node_names_after}",
+    "instance_id": "${instance_id}",
+    "wait_timeout_s": ${WAIT_TIMEOUT},
+    "restore_action": "${restore_action}",
+    "sentry_baseline_ok": ${SENTRY_BASELINE_OK},
+    "restore_waited": ${RESTORE}
+  },
+  "timings_s": {
+    "not_ready": ${t_notready:-null},
+    "instance_stopped": ${t_stopped:-null},
+    "sentry_unavailable": ${t_sentry_fail:-null},
+    "clickhouse_replicas_below_3": ${t_ch_degraded:-null},
+    "node_ready": ${t_node_ready:-null},
+    "pods_in_zone_running": ${t_pods_running:-null},
+    "sentry_back": ${t_sentry_ok:-null},
+    "kafka_two_brokers": ${t_kafka_ok:-null},
+    "kafka_under_replicated_zero": ${t_urfz_zero:-null},
+    "duration": ${duration}
+  },
+  "before": {
+    "clickhouse_alive_replicas": ${ch_before:-null},
+    "kafka_brokers_ready": ${brokers_before:-null},
+    "pods_running_in_zone": ${pods_in_zone_before}
+  },
+  "after": {
+    "sentry_http": "${code_after}",
+    "sentry_ok": ${sentry_ok_after},
+    "clickhouse_alive_replicas": ${ch_after:-null},
+    "kafka_brokers_ready": ${brokers_after:-null},
+    "kafka_controllers_ready": ${controllers_after:-null},
+    "kafka_under_replicated": "${ur_after:-n/a}",
+    "keeper_quorum": "${keeper_after}",
+    "pods_running_in_zone": ${zone_running_after}
+  }
+}
+EOF
+
+fmt() {
+  [[ -z "${1:-}" ]] && printf '—' || printf '%s' "$1"
+}
+
+cat >"${REPORT_MD}" <<EOF
+# Тест отказа зоны ${ZONE}
+
+- Начало: ${STARTED_AT}, конец: ${finished_at}
+- Узел: \`${NODE}\`, ВМ: \`${instance_id}\`
+- Узлы зоны после: ${node_names_after:-нет}
+- Возврат узла: ${restore_action}
+- Sentry: ${SENTRY_URL_RESOLVED:-n/a}$([[ "${SENTRY_BASELINE_OK}" == true ]] || echo ' (HTTP-проверка пропущена)')
+
+## Тайминги
+
+| Событие | С, от остановки |
+|---|---|
+| ВМ остановлена | $(fmt "${t_stopped}") |
+| Узел \`NotReady\` | $(fmt "${t_notready}") |
+| Sentry не отвечает | $(fmt "${t_sentry_fail}") |
+| Реплик ClickHouse меньше 3 | $(fmt "${t_ch_degraded}") |
+| Узел \`Ready\` снова | $(fmt "${t_node_ready}") |
+| Поды зоны \`Running\` | $(fmt "${t_pods_running}") |
+| Sentry отвечает | $(fmt "${t_sentry_ok}") |
+| Два брокера Kafka готовы | $(fmt "${t_kafka_ok}") |
+| Under-replicated partitions = 0 | $(fmt "${t_urfz_zero}") |
+| Полное восстановление | ${duration} |
+
+## Состояние
+
+| Показатель | До | После |
+|---|---|---|
+| Живых реплик ClickHouse | $(fmt "${ch_before}") | $(fmt "${ch_after}") |
+| Кворум Keeper | — | ${keeper_after} |
+| Брокеров Kafka Ready | $(fmt "${brokers_before}") | $(fmt "${brokers_after}") |
+| Контроллеров Kafka Ready | — | $(fmt "${controllers_after}") |
+| Under-replicated partitions | — | $(fmt "${ur_after}") |
+| Подов зоны Running | ${pods_in_zone_before} | ${zone_running_after} |
+| Sentry HTTP | — | ${code_after} |
+| PostgreSQL | $(pg_hosts || echo n/a) | $(pg_hosts || echo n/a) |
+
+Сырые снимки состояния — в [snapshot.log](snapshot.log).
+
+## Вывод
+
+$(if [[ -n "${t_pods_running}" && "${sentry_ok_after}" == true ]]; then
+  echo "Стенд пережил потерю зоны: узел вернулся, поды зоны снова Running, Sentry отвечает. Подробности о том, что именно деградировало в окне отказа, — в snapshot.log."
+else
+  echo "Полного восстановления за ${WAIT_TIMEOUT} с не зафиксировано: проверьте snapshot.log и состояние узла ${NODE}."
+fi)
+EOF
+
+cat "${REPORT_MD}"
+echo
+log "Отчёт: ${REPORT_MD}"
+
+if [[ "${RESTORE}" != true ]]; then
+  echo
+  echo "Узел оставлен как есть (--no-restore)."
+  echo "Если ВМ ещё существует: yc compute instance start --id ${instance_id}"
+  echo "Если её уже пересоздала группа узлов, дождитесь Ready:"
+  echo "  kubectl get nodes -l topology.kubernetes.io/zone=${ZONE}"
+fi

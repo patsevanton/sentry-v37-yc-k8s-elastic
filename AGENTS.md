@@ -50,6 +50,7 @@
 | `dashboard/` | Дашборды Grafana (`sentry-issues-events-overview.json`) | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
+| `scripts/test-zone-failure.sh` | Тест отказа зоны: остановка узла, замеры восстановления, отчёт в `artifacts/zone-failure-*` | При изменении проверок отказоустойчивости или состава зон |
 
 ## Key Commands
 
@@ -75,6 +76,8 @@
 - `kubectl -n clickhouse get clickhouseinstallation` — проверка ClickHouse кластера
 - `kubectl -n clickhouse get pods` — проверка подов ClickHouse
 - `./scripts/deploy-demo.sh` — установка демо-клиентов (проекты и DSN в Sentry, Deployment/Service в `demo-python` и `demo-nodejs`)
+- `./scripts/test-zone-failure.sh --zone ru-central1-a` — тест отказа зоны: остановка узла зоны и замер восстановления (только на одноразовом стенде)
+- `kubectl get nodes -L topology.kubernetes.io/zone` — проверка раскладки узлов по зонам
 
 
 ## CRITICAL RULES — ОБЯЗАТЕЛЬНО
@@ -141,6 +144,9 @@
 - Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
   (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
   в `ru-central1-f` не хватает свободных ресурсов.
+- Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
+  `topologySpreadConstraints` (`DoNotSchedule`), см. §11 README и
+  `scripts/test-zone-failure.sh`.
 - Узлы в A, D и E — 4 vCPU, 20 GiB RAM, диск `network-ssd` 65 GiB;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
 - Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
