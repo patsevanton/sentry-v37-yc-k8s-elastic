@@ -20,17 +20,14 @@
 
 Инфраструктура применяется одним root Terraform-стеком из корня репозитория (`*.tf` в root).
 
-**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` нет квот, поэтому стенд занимает A, D и E.
+**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` не хватает свободных ресурсов, поэтому стенд занимает A, D и E.
 
-Квоты `ru-cloud` для зоны E ограничены, это накладывает ограничения на стенд:
+Как размещены ресурсы стенда:
 
-| Ресурс | Квота зоны E | Как учтено |
-|--------|--------------|------------|
-| `compute.instanceCores.count` | 8 vCPU | node group: 4 vCPU × 1–2 узла |
-| `compute.hddDisks.size` | 20 GiB | диск узла — `network-ssd` 65 GiB |
-| `compute.ssdDisks.size` | 128 GiB | узел 65 GiB + реплика ClickHouse 20 GiB + Keeper 10 GiB |
-
-Поэтому диски узла в E и тома ClickHouse/Keeper явно создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`). Если поднять квоты в зоне E, ограничения можно снять: увеличить `max` в `k8s_node_group_e` и вернуть `network-hdd` для узлов.
+- Node group в E — 4 vCPU, 20 GiB RAM, autoscale 1–2 узла, диск узла `network-ssd` 65 GiB.
+- Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
+- Managed PostgreSQL — два хоста в A и D.
+- Kafka (Strimzi) — SSD-тома в пулах A/D/E.
 
 **Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/postgresql-managed.tf) объявлен блок:
 

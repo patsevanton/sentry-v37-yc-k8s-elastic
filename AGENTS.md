@@ -140,13 +140,11 @@
 
 - Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
   (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
-  в `ru-central1-f` нет квот.
-- В зоне E квоты малы: 8 vCPU, 20 GiB `network-hdd`, 128 GiB `network-ssd`.
-  Поэтому диск узла в E — `network-ssd` 65 GiB, autoscale 1–2 узла, а тома
-  ClickHouse и Keeper создаются явно в `yc-network-ssd`.
-- Managed PostgreSQL размещён в A и D (два хоста): в E не хватает квоты на
-  его диски. Kafka живёт в кластере (Strimzi) и занимает SSD-тома в пулах
-  A/D/E.
+  в `ru-central1-f` не хватает свободных ресурсов.
+- Узел в E — 4 vCPU, 20 GiB RAM, autoscale 1–2 узла, диск `network-ssd`
+  65 GiB; тома ClickHouse и Keeper создаются в `yc-network-ssd`.
+- Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
+  (Strimzi) и занимает SSD-тома в пулах A/D/E.
 
 ## References / Полезные ссылки
 
