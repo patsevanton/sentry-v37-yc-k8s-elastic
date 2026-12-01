@@ -6,7 +6,7 @@
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
-- Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `replication.factor=3`) — вместо Yandex Managed Kafka.
+- Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `replication.factor=3`).
 - ~~Elasticsearch 9.x через ECK Operator для nodestore~~ (перенесено в `backup/`, не используется — nodestore настроен на стандартный бэкенд Sentry).
 - Sentry в Kubernetes через Helm-чарт.
 - S3 filestore (Yandex Object Storage) для артефактов Sentry (debug-символы, source maps).
@@ -20,11 +20,11 @@
 
 Инфраструктура применяется одним root Terraform-стеком из корня репозитория (`*.tf` в root).
 
-**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` не хватает свободных ресурсов, поэтому стенд занимает A, D и E. Поды ClickHouse, Keeper и Kafka разведены по зонам жёстким `topologySpreadConstraints` (по одному на зону), проверка потери зоны — в [§11](#11-отказ-зоны-тест-устойчивости).
+**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Поды ClickHouse, Keeper и Kafka разведены по зонам жёстким `topologySpreadConstraints` (по одному на зону), проверка потери зоны — в [§11](#11-отказ-зоны-тест-устойчивости).
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 4 vCPU, 20 GiB RAM, autoscale 1–3 узла в A/D и 1–2 в E, диск узла `network-ssd` 65 GiB. HDD в зоне E не выделяют, поэтому SSD используется во всех зонах.
+- Node group в A, D и E — 4 vCPU, 20 GiB RAM, autoscale 1–3 узла в A/D и 1–2 в E, диск узла `network-ssd` 65 GiB.
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Managed PostgreSQL — два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
