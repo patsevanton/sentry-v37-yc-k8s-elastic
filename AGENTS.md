@@ -1,4 +1,4 @@
-# Sentry v36.1.0 в Yandex Cloud на Kubernetes
+# Sentry v36.2.0 в Yandex Cloud на Kubernetes
 
 > **Контекстный уровень: Level 1 (Project Details).**
 > Перед любым изменением кода или инфраструктуры используй эту карту для навигации.
@@ -8,7 +8,7 @@
 
 | Компонент | Технология | Где управляется | Namespace |
 |-----------|-----------|-----------------|-----------|
-| Sentry App | Helm chart `sentry/sentry` v36.1.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
+| Sentry App | Helm chart `sentry/sentry` v36.2.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
@@ -23,7 +23,7 @@
 
 - **Infrastructure as Code**: Terraform (Yandex Cloud provider)
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
-- **Application**: Sentry v36.1.0 через Helm-чарт `sentry/sentry`
+- **Application**: Sentry v36.2.0 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
@@ -65,7 +65,7 @@
 - `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
 - `kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml` — применить VMPodScrape для метрик Kafka
 - `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
-- `helm upgrade --install sentry sentry/sentry --version 36.1.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
+- `helm upgrade --install sentry sentry/sentry --version 36.2.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
 - `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
