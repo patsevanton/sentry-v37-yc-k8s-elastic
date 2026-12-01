@@ -1,8 +1,8 @@
-# Развёртывание Sentry v36.1.0 в Yandex Cloud на Kubernetes
+# Развёртывание Sentry v36.2.0 в Yandex Cloud на Kubernetes
 
 ## Цели статьи
 
-Статья описывает процесс развёртывания Sentry v36.1.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
+Статья описывает процесс развёртывания Sentry v36.2.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
@@ -321,7 +321,7 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 kubectl create namespace sentry
 helm repo add sentry https://sentry-kubernetes.github.io/charts
 helm repo update
-helm upgrade --install sentry sentry/sentry --version 36.1.0 -n sentry \
+helm upgrade --install sentry sentry/sentry --version 36.2.0 -n sentry \
   -f values_sentry.yaml --timeout=7200s --create-namespace
 ```
 
@@ -337,6 +337,13 @@ echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
 
 **Relay** и **taskbroker** отдельно не настраиваются.
 
+#### Обновление чарта до 36.2.0
+
+В 36.2.0 у каждого postgres-брокера taskbroker может быть своя база: ключ `sentry.taskBroker.brokers[].store.postgres` перекрывает общие настройки из `sentry.taskBroker.store.postgres`. Hook миграций теперь рендерит Job и ConfigMap на каждую базу — `sentry-taskbroker-migrate-<broker>` вместо одного `sentry-taskbroker-migrate` ([PR #2333](https://github.com/sentry-kubernetes/charts/pull/2333)).
+
+На стенде taskbroker работает на SQLite: в `sentry.taskBroker` заданы только ресурсы, postgres-брокеров нет. Поэтому обновление на 36.2.0 не меняет манифесты, кроме версии чарта и сабчарта memcached (0.14.11 → 0.14.14).
+
+Перевести taskbroker на PostgreSQL в текущей конфигурации нельзя: чарт требует прямое подключение к primary и не допускает PgBouncer в transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с `pooling_mode = "TRANSACTION"` ([postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/postgresql-managed.tf)). Для перехода понадобится прямой доступ к primary и поднятый `max_connections`: каждая реплика открывает 128 соединений, migrate Job — ещё 64.
 
 #### Автоскейлинг ingest-consumer-events (KEDA ScaledObject)
 
