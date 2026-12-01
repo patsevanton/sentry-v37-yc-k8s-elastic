@@ -20,6 +20,17 @@ spec:
           containers:
             - name: clickhouse-keeper
               image: altinity/clickhouse-keeper:25.8.33.10003.altinitystable
+          # Кворум Keeper — 2 из 3. Раскладка 1/1/1 гарантирует, что отказ
+          # одной зоны оставляет два голоса, а не один: при 2/1/0 отказ зоны
+          # с двумя подами останавливает кворум и ClickHouse теряет запись
+          # координации реплик.
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  clickhouse-keeper.altinity.com/chk: clickhouse-keeper
           affinity:
             podAntiAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:

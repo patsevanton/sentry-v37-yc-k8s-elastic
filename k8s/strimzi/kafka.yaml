@@ -20,6 +20,19 @@ spec:
   replicas: 3
   roles:
     - controller
+  # Раскладка 1/1/1 по зонам для каждого пула отдельно: селектор включает
+  # strimzi.io/pool-name, иначе брокеры и контроллеры считались бы одним
+  # пулом, и spread не гарантировал бы по одному поду на зону.
+  template:
+    pod:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              strimzi.io/cluster: kafka-cluster
+              strimzi.io/pool-name: controller
   storage:
     type: jbod
     volumes:
@@ -47,6 +60,18 @@ spec:
   replicas: 3
   roles:
     - broker
+  # Один брокер на зону: при отказе зоны остаются два брокера из трёх,
+  # то есть сохраняется min.insync.replicas=2 и запись с acks=all.
+  template:
+    pod:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              strimzi.io/cluster: kafka-cluster
+              strimzi.io/pool-name: broker
   storage:
     type: jbod
     volumes:

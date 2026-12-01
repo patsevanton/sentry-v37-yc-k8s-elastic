@@ -20,7 +20,7 @@
 
 Инфраструктура применяется одним root Terraform-стеком из корня репозитория (`*.tf` в root).
 
-**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` не хватает свободных ресурсов, поэтому стенд занимает A, D и E.
+**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Зона `ru-central1-b` в облаке не работает, в `ru-central1-f` не хватает свободных ресурсов, поэтому стенд занимает A, D и E. Поды ClickHouse, Keeper и Kafka разведены по зонам жёстким `topologySpreadConstraints` (по одному на зону), проверка потери зоны — в [§11](#11-отказ-зоны-тест-устойчивости).
 
 Как размещены ресурсы стенда:
 
@@ -597,3 +597,93 @@ kubectl -n chaos-mesh delete podchaos kill-sentry-web
 kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 ```
 
+### 11. Отказ зоны: тест устойчивости
+
+Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-e`), по одной node group в каждой. Отказ зоны проверяется остановкой узла. Это не `drain`: поды не вытесняются, а теряют узел вместе с зоной. Сценарий разрушительный — запускайте его только на одноразовом стенде.
+
+**Раскладка по зонам.** Чтобы потеря зоны не уносила кворум, поды разведены жёстким `topologySpreadConstraints` по `topology.kubernetes.io/zone` (`whenUnsatisfiable: DoNotSchedule`, `maxSkew: 1`):
+
+| Компонент | Манифест | Что даёт 1/1/1 |
+|---|---|---|
+| ClickHouse | [k8s/clickhouse/clickhouse-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse/clickhouse-installation.yaml) | три реплики одного шарда в трёх зонах, потеря зоны оставляет две |
+| ClickHouse Keeper | [k8s/clickhouse/clickhouse-keeper-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse/clickhouse-keeper-installation.yaml) | кворум 2 из 3 переживает потерю зоны, а не остаётся с одним голосом |
+| Kafka (брокеры и контроллеры) | [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka.yaml) | по одному брокеру и контроллеру на зону; `min.insync.replicas=2` продолжает выполняться |
+
+Ограничение жёсткое намеренно: на мягком `ScheduleAnyway` планировщик может собрать две реплики в одной зоне, и тогда отказ именно этой зоны роняет кворум. Раскладка действует при планировании — уже запущенные поды не переезжают. Применение манифестов меняет StatefulSet, и операторы перекатывают поды по одному; после переката проверьте `kubectl get pods -o wide`, что поды действительно разложены по зонам.
+
+**Как запускать.** Проверку выполняет [scripts/test-zone-failure.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/test-zone-failure.sh):
+
+```bash
+# интерактивно: покажет узел и спросит подтверждение
+./scripts/test-zone-failure.sh --zone ru-central1-a
+
+# без вопросов, для автоматизации
+./scripts/test-zone-failure.sh --zone ru-central1-e --yes
+
+# снять замер отказа и не ждать возврата узла
+./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
+```
+
+| Флаг | По умолчанию | Что задаёт |
+|---|---|---|
+| `--zone` | — (обязателен) | зона, узел которой останавливается |
+| `--node` | единственный узел зоны | конкретный узел, если в зоне их несколько |
+| `--wait-timeout` | `1800` | сколько секунд ждать восстановления |
+| `--poll-interval` | `10` | шаг опроса состояния |
+| `--no-restore` | выключен | не ждать возврата узла, выйти после замера отказа |
+| `--artifacts-dir` | `artifacts` | куда писать отчёты |
+| `--yes` | выключен | не спрашивать подтверждение |
+
+Скрипт делает пять шагов: проверяет раскладку 1/1/1 (и предупреждает, если поды собраны в одной зоне), снимает состояние компонентов, останавливает ВМ узла (`yc compute instance stop --id`), ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт возврата узла (managed node group пересоздаёт ВМ; если она осталась `STOPPED`, скрипт запустит её сам), пишет отчёт.
+
+Отчёт складывается в `artifacts/zone-failure-<время>/`:
+
+- `report.md` — тайминги (когда узел стал `NotReady`, когда пропал и вернулся Sentry, когда поды зоны снова `Running`), состояние компонентов до и после;
+- `report.json` — те же данные для сравнения прогонов;
+- `snapshot.log` — сырые снимки раскладки, реплик ClickHouse, Kafka и PostgreSQL.
+
+**Что считать нормой.**
+
+| Компонент | Что происходит при отказе зоны | Норма |
+|---|---|---|
+| ClickHouse (1 shard × 3 реплики) | под в отказавшей зоне пропадает, две живые реплики продолжают принимать запись и чтение | `system.clusters` показывает 2 живых хоста; в окне отказа возможны ошибки на переключении реплики, дальше запросы идут |
+| ClickHouse Keeper | остаются два голоса из трёх | `SELECT count() FROM system.zookeeper WHERE path = '/'` отвечает |
+| Kafka | в зоне теряются один брокер и один контроллер, остаются 2 + 2 | запись с `acks=all` не останавливается, `under-replicated partitions` больше нуля в окне отказа и возвращается к нулю после |
+| Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
+| Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
+| Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/TODO.md) |
+| ingress-nginx | балансировщик внешний, поды контроллера на живых узлах | адрес Sentry резолвится и отвечает |
+| Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
+
+Провалом считаются: потеря кворума Keeper, остановка записи в Kafka, поды зоны, оставшиеся `Pending` после `Ready` узла (кроме зонального PVC — он возвращается только со своей зоной), и Sentry, не восстановившийся за `--wait-timeout`.
+
+**Ограничения.**
+
+- PVC ClickHouse, Keeper и Kafka зональные (`yc-network-ssd`). Под возвращается только в свою зону, поэтому до возврата узла он остаётся `Pending`. Это ожидаемое поведение, а не зависший rollout.
+- Узлы preemptible, autoscale 1–3 (в E — 1–2). После отказа свободной ёмкости в двух живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел.
+- Поды Sentry (snuba, taskworker, ingest-consumer) не разведены по зонам: у чарта нет `topologySpreadConstraints`. Отказ зоны для них — это перезапуск на живых узлах, а не мгновенное переключение.
+- Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
+- Это тест потери зоны, а не планового обслуживания. Для `drain` проверяются PDB: у Kafka `minAvailable: 2`, у ClickHouse и Keeper PDB операторы не создают.
+
+Ручной сценарий, если скрипт недоступен:
+
+```bash
+# раскладка и узел зоны
+kubectl get nodes -L topology.kubernetes.io/zone
+kubectl get node <node> -o jsonpath='{.spec.providerID}'   # yandex://<instance-id>
+
+# отказ
+yc compute instance stop --id <instance-id>
+kubectl get nodes -w
+
+# состояние во время отказа
+kubectl -n clickhouse get pods -o wide
+kubectl -n clickhouse exec <под> -c clickhouse -- \
+  clickhouse-client --query "SELECT count() FROM system.clusters WHERE cluster='sentry-cluster' AND errors_count=0"
+kubectl -n kafka get pods -o wide
+kubectl -n kafka get kafka kafka-cluster -o jsonpath='{.status.conditions}'
+yc managed-postgresql cluster list-hosts --cluster-name sentry-pg-managed
+curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
+```
+
+Замеры на этом стенде ещё не сняты: раздел добавлен, когда кластер был недоступен. После первого прогона таблицу таймингов из `report.md` можно перенести в статью — формат тот же, что у стендов Redis/Valkey и PostgreSQL.

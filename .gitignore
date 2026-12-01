@@ -51,3 +51,6 @@ k8s/managed-pg-credentials.yaml
 k8s/managed-redis-credentials.yaml
 values_merged.yaml
 vmks-values.yaml
+
+# Отчёты проверок (scripts/test-zone-failure.sh и подобные)
+artifacts/
