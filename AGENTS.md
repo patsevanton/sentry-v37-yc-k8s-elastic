@@ -144,7 +144,10 @@
 - Узел в E — 4 vCPU, 20 GiB RAM, autoscale 1–2 узла, диск `network-ssd`
   65 GiB; тома ClickHouse и Keeper создаются в `yc-network-ssd`.
 - Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
-  (Strimzi) и занимает SSD-тома в пулах A/D/E.
+  (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено
+  (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию):
+  демо-клиенты шлют события круглосуточно, и с дефолтными 7 днями тома
+  брокеров на 20 GiB переполнялись за ~17 часов.
 
 ## References / Полезные ссылки
 
