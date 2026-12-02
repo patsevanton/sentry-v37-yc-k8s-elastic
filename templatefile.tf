@@ -63,6 +63,16 @@ locals {
       }
     }
 
+    nodestore = {
+      s3 = {
+        accessKeyId     = yandex_iam_service_account_static_access_key.sa_s3_nodestore_key.access_key
+        secretAccessKey = yandex_iam_service_account_static_access_key.sa_s3_nodestore_key.secret_key
+        bucketName      = yandex_storage_bucket.sentry_nodestore.bucket
+      }
+    }
+
+    sentry_cleanup_days = var.sentry_cleanup_days
+
     postgresql_enabled = false
     redis_enabled      = true
 

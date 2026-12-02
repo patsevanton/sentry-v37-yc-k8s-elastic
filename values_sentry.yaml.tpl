@@ -19,6 +19,14 @@ config:
   sentryConfPy: |
     SENTRY_AIR_GAP = True
 
+    # Плагин nodestore-s3 раскладывает объекты по префиксам id
+    # (nodestore/<id[:2]>/<id[2:6]>/<id[6:]>). Чарт не умеет передавать эту
+    # опцию через values, поэтому включаем её здесь. Без шардинга 100M+
+    # объектов лежат в плоском пространстве имён: листинг бакета и консоль
+    # становятся нерабочими, а поменять раскладку можно только перезаписью.
+    if "SENTRY_NODESTORE_OPTIONS" in globals():
+        SENTRY_NODESTORE_OPTIONS["object_sharding"] = True
+
 externalClickhouse:
   host: "${external_clickhouse.host}"
   tcpPort: ${external_clickhouse.tcpPort}
@@ -192,6 +200,21 @@ pgbouncer:
       memory: 1Gi
 
 sentry:
+  cleanup:
+    # Cleanup за один прогон чистит PostgreSQL, файлы и nodestore. Дефолтных
+    # 100 секунд не хватает, job убивается по DeadlineExceeded, и старые
+    # node-ы не удаляются. days совпадает с lifecycle nodestore-бакета
+    # (lifecycle на день длиннее, см. s3.tf).
+    activeDeadlineSeconds: 7200
+    concurrencyPolicy: Forbid
+    days: ${sentry_cleanup_days}
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
   taskBroker:
     resources:
       requests:
@@ -560,6 +583,25 @@ filestore:
     region_name: "ru-central1"
     signature_version: "s3v4"
     default_acl: "private"
+
+# Nodestore — сырые события. Чарт 37 умеет ставить плагин
+# getsentry/sentry-nodestore-s3 init-контейнером и рендерить
+# SENTRY_NODESTORE/SENTRY_NODESTORE_OPTIONS из этого блока.
+# Удаление по возрасту делает lifecycle-правило бакета (s3.tf), а не
+# Sentry: cleanup() плагина — no-op без delete_through.
+nodestore:
+  backend: s3
+  installViaInitContainer: true
+  s3:
+    accessKeyId: "${nodestore.s3.accessKeyId}"
+    secretAccessKey: "${nodestore.s3.secretAccessKey}"
+    bucketName: "${nodestore.s3.bucketName}"
+    bucketPath: "nodestore"
+    endpointUrl: "https://storage.yandexcloud.net"
+    regionName: "ru-central1"
+    compression: "True"
+    # Yandex Object Storage не любит новые контрольные суммы botocore
+    setAwsChecksumCalculationVar: true
 
 symbolicator:
   enabled: true

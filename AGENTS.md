@@ -13,7 +13,7 @@
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
-| Object Storage (S3) | Yandex Object Storage | Terraform (*.tf) | — (внешний) |
+| Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
 | Monitoring | VictoriaMetrics K8s Stack v0.99.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
 | Ingress / DNS | Terraform managed | `ip-dns.tf`, Terraform outputs | — |
@@ -27,8 +27,8 @@
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
-- **Nodestore**: Sentry default (Bigtable/Redis)
-- **Object Storage**: S3 (Yandex Object Storage) для артефактов
+- **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)
+- **Object Storage**: S3 (Yandex Object Storage): filestore для артефактов и nodestore для сырых событий
 - **Autoscaling**: KEDA (по Kafka lag)
 - **Monitoring**: VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana)
 - **DNS/IP**: Terraform managed (`ip-dns.tf`)
@@ -51,6 +51,8 @@
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
 | `scripts/test-zone-failure.sh` | Тест отказа зоны: остановка узла, замеры восстановления, отчёт в `artifacts/zone-failure-*` | При изменении проверок отказоустойчивости или состава зон |
+| `scripts/test-nodestore-perf.sh` | Нагрузочный тест S3 nodestore (прямой S3 + события через Sentry), отчёт в `artifacts/nodestore-perf-*` | При изменении проверок производительности nodestore |
+| `k8s/nodestore-perf/` | ConfigMap со скриптами и Job'ы нагрузочного теста | При изменении сценария нагрузки |
 
 ## Key Commands
 
@@ -78,6 +80,8 @@
 - `./scripts/deploy-demo.sh` — установка демо-клиентов (проекты и DSN в Sentry, Deployment/Service в `demo-python` и `demo-nodejs`)
 - `./scripts/test-zone-failure.sh --zone ru-central1-a` — тест отказа зоны: остановка узла зоны и замер восстановления (только на одноразовом стенде)
 - `kubectl get nodes -L topology.kubernetes.io/zone` — проверка раскладки узлов по зонам
+- `kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.py}' | grep -A5 SENTRY_NODESTORE` — проверка, что nodestore работает на S3
+- `./scripts/test-nodestore-perf.sh --rps 20 --duration 300 --yes` — нагрузочный тест nodestore (только на одноразовом стенде)
 
 
 ## CRITICAL RULES — ОБЯЗАТЕЛЬНО

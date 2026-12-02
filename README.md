@@ -7,7 +7,7 @@
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
 - Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `replication.factor=3`).
-- ~~Elasticsearch 9.x через ECK Operator для nodestore~~ (перенесено в `backup/`, не используется — nodestore настроен на стандартный бэкенд Sentry).
+- ~~Elasticsearch 9.x через ECK Operator для nodestore~~ (перенесено в `backup/`, не используется — nodestore хранится в S3, см. §4.2.1).
 - Sentry в Kubernetes через Helm-чарт.
 - S3 filestore (Yandex Object Storage) для артефактов Sentry (debug-символы, source maps).
 - KEDA — автоскейлинг воркеров Sentry по накоплению сообщений в Kafka-очередях.
@@ -28,6 +28,7 @@
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Managed PostgreSQL — два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
+- Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
 
 **Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf) объявлен блок:
 
@@ -131,7 +132,7 @@ kubectl -n clickhouse get clickhouseinstallation sentry-clickhouse
 
 ### 1. ~~Elasticsearch (nodestore) и оператор ECK~~ (не используется)
 
-> **Статус:** компоненты перенесены в `backup/`. Nodestore работает на стандартном бэкенде Sentry (Bigtable/Redis). Историческая инструкция, манифесты и Dockerfile сохранены в `backup/elasticsearch-sections.md`, `backup/elasticsearch.yaml`, `backup/Dockerfile.sentry-nodestore`, `backup/Dockerfile.snuba-nodestore`.
+> **Статус:** компоненты перенесены в `backup/`. Nodestore хранится в S3 (Yandex Object Storage), см. §4.2.1. Историческая инструкция, манифесты и Dockerfile сохранены в `backup/elasticsearch-sections.md`, `backup/elasticsearch.yaml`, `backup/Dockerfile.sentry-nodestore`, `backup/Dockerfile.snuba-nodestore`.
 
 ### 2. Prometheus Operator CRD
 
@@ -230,6 +231,47 @@ filestore:
 ```
 
 По умолчанию чарт Sentry хранит артефакты на локальной ФС (`/var/lib/sentry/files`) с PVC в режиме **RWO** (ReadWriteOnce). RWO-том доступен только одному поду (обычно `sentry-web`); taskworker-ы при сборке (`assemble`) debug-файлов не находят blob-ы → `FileNotFoundError` / `internal server error` в UI. S3-бэкенд доступен всем подам одновременно и решает эту проблему.
+
+### 4.2.1. S3 nodestore (Yandex Object Storage)
+
+Nodestore — это сырые события, которые Sentry читает при открытии issue. До переезда в S3 он лежал в Elasticsearch (`backup/`), теперь — в отдельном бакете Object Storage.
+
+Terraform (`s3.tf`) создаёт:
+
+- сервисный аккаунт `sa-s3-nodestore` с `storage.editor` и статическим ключом;
+- бакет `sentry-nodestore-<folder-id>`;
+- lifecycle-правило `expire-nodestore` на префикс `nodestore/` со сроком `var.sentry_cleanup_days + 1`.
+
+В `values_sentry.yaml` чарт 37 рендерит бэкенд из блока `nodestore`:
+
+```yaml
+nodestore:
+  backend: s3
+  installViaInitContainer: true
+  s3:
+    bucketName: sentry-nodestore-<folder-id>
+    bucketPath: nodestore
+    endpointUrl: https://storage.yandexcloud.net
+    regionName: ru-central1
+    compression: "True"
+```
+
+`installViaInitContainer` ставит `getsentry/sentry-nodestore-s3` в поды при старте. Это официальный код Sentry (тот же пакет, что в `getsentry/self-hosted`), но без коммерческой поддержки: README плагина прямо это оговаривает. Пакет ставится из ветки `main`, поэтому после пересборки пода версия может измениться. Для продакшена надёжнее `installViaInitContainer: false` и свой образ Sentry с пином на commit/тег: init-контейнер тянет пакет с GitHub при каждом старте пода.
+
+`object_sharding` чарт через values не передаёт. Он включён в `config.sentryConfPy`: плагин раскладывает ключи как `nodestore/<id[:2]>/<id[2:6]>/<id[6:]>`. Без шардинга 100M+ объектов оказываются в плоском пространстве имён — листинг бакета и консоль становятся нерабочими, а поменять раскладку можно только перезаписью всех объектов.
+
+**Удаление по возрасту делает lifecycle, а не Sentry.** У плагина `cleanup()` — no-op, пока не включён `delete_through`; `delete_through` чистит PostgreSQL, а не бакет. Поэтому срок хранения задаётся правилом бакета. Оно на день длиннее `sentry.cleanup.days`: Sentry успевает удалить строки событий из PostgreSQL, и детали ещё существующих событий не начинают отдавать 500. Lifecycle применяется асинхронно (в течение суток), фактический ретеншн — `days + 1…2`.
+
+`SENTRY_NODESTORE = "sentry_nodestore_s3.S3PassthroughDjangoNodeStorage"` пишется в `sentry.conf.py`; проверить после установки:
+
+```bash
+kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.py}' | grep -A5 SENTRY_NODESTORE
+```
+
+**Cleanup.** Отдельный CronJob чарта (`sentry.cleanup`) чистит PostgreSQL, файлы и nodestore. В шаблоне подняты `activeDeadlineSeconds: 7200`, `concurrencyPolicy: Forbid` и `days` = `var.sentry_cleanup_days`: с дефолтными 100 секундами job убивается по `DeadlineExceeded` ещё до полезной работы.
+
+**Миграции из Elasticsearch нет.** `read_through`/`write_through` у плагина работают только с Django/PostgreSQL, а не с ES. После переключения старые события остаются в ES и Sentry их не увидит. Варианты: держать ES read-only на время ретеншена рядом с S3, сделать разовый backfill stored-поля `data` из ES в бакет или принять потерю доступа к старым событиям.
+
 
 
 
@@ -788,3 +830,38 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - Подов в зоне D стало 42 вместо 44: после отказа часть подов переехала в другие зоны, а узел, добавленный автоскейлером под реплику ingress, позже свернулся. Поэтому критерий восстановления в скрипте и считается по подам узла.
 
 Отчёты контрольного прогона — в `artifacts/zone-failure-20261202T115737Z/`.
+
+### 12. Нагрузочный тест S3 nodestore
+
+Скрипт `scripts/test-nodestore-perf.sh` проверяет, что S3 выдерживает профиль записи Sentry, и показывает, сколько объектов на событие реально пишет nodestore. Он не меняет конфигурацию Sentry: только применяет ConfigMap/Secret и два Job'а в namespace `sentry`.
+
+```bash
+# 20 событий/с, 5 минут, с прямым замером S3
+./scripts/test-nodestore-perf.sh --yes
+
+# 50 событий/с, 10 минут, без S3-бенчмарка и без подсчёта бакета
+./scripts/test-nodestore-perf.sh --rps 50 --duration 600 \
+  --skip-s3bench --no-bucket-stat --yes
+```
+
+Перед запуском скрипт проверяет, что в `sentry.conf.py` действительно `SENTRY_NODESTORE = "sentry_nodestore_s3...`", что есть ключи `NODESTORE_S3_*` и DSN (по умолчанию — Secret `demo-python/sentry-dsn-python`, создаётся `./scripts/deploy-demo.sh`). Если Sentry ещё на старом бэкенде, скрипт останавливается с подсказкой.
+
+Что запускается:
+
+| Job | Что делает |
+|---|---|
+| `nodestore-perf-s3bench-*` | PUT и GET объектов того же размера и с той же раскладкой ключей, что у плагина (`nodestore/xx/xxxx/...`), с zstd. Даёт латентность Object Storage без Sentry |
+| `nodestore-perf-loadgen-*` | События через Sentry SDK с заданным RPS и размером; считает принятые, rate-limited, ошибки, латентность `capture_event`, прирост объектов и байт в бакете |
+
+Отчёт — `artifacts/nodestore-perf-<UTC>/report.md` плюс `loadgen.json`, `s3bench.json` и сырые логи в `raw/`. В отчёте: фактический темп, objects/event, Kafka lag группы `ingest-consumer` до и после. Положительный результат — события приняты без 429, объектов на событие около 1–10 (точное значение зависит от типа событий), лаг не растёт.
+
+Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--s3-objects`, `--s3-concurrency`, `--dsn`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
+
+`--settle` (по умолчанию 60 с) — пауза после отправки перед подсчётом бакета и снятием Kafka lag: консьюмерам нужно время, чтобы дописать хвост событий в nodestore.
+
+Ограничения:
+
+- События идут в реальный Sentry и остаются в бакете до lifecycle, поэтому тест лучше гонять на стенде.
+- `--no-bucket-stat` отключает листинг бакета: на 100M+ объектов он занимает минуты. Без него objects/event не считается.
+- Подсчёт бакета включает фоновый трафик демо-клиентов. Для чистого замера остановите их на время прогона или вычтите baseline.
+- Job'ы ставят пакеты при старте (`python:3.12-slim` + `pip install`), им нужен исходящий интернет.
