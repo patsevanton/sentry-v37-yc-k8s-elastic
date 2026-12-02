@@ -1,15 +1,20 @@
+# Раз в 5 минут убивает один под sentry-web.
+# Chaos Mesh 2.8 удалил поле spec.scheduler у PodChaos — периодичность задаёт Schedule.
 apiVersion: chaos-mesh.org/v1alpha1
-kind: PodChaos
+kind: Schedule
 metadata:
   name: kill-sentry-web
   namespace: chaos-mesh
 spec:
-  action: pod-kill
-  mode: one
-  selector:
-    namespaces:
-      - sentry
-    labelSelectors:
-      app.kubernetes.io/component: web
-  scheduler:
-    cron: '@every 5m'
+  schedule: '@every 5m'
+  historyLimit: 1
+  concurrencyPolicy: Forbid
+  type: PodChaos
+  podChaos:
+    action: pod-kill
+    mode: one
+    selector:
+      namespaces:
+        - sentry
+      labelSelectors:
+        app.kubernetes.io/component: web

@@ -1,3 +1,6 @@
+# Добавляет 200 мс задержки в трафик из namespace sentry в ClickHouse на 5 минут.
+# selector — поды, на которых висит задержка (snuba и web ходят в ClickHouse),
+# direction: to + target — сторона, до которой задерживаются пакеты.
 apiVersion: chaos-mesh.org/v1alpha1
 kind: NetworkChaos
 metadata:
@@ -8,13 +11,14 @@ spec:
   mode: all
   selector:
     namespaces:
-      - clickhouse
+      - sentry
   delay:
     latency: '200ms'
     jitter: '50ms'
   direction: to
   target:
+    mode: all
     selector:
       namespaces:
-        - sentry
+        - clickhouse
   duration: '5m'
