@@ -158,7 +158,7 @@ pod_zone_table() {
     | select(.metadata.namespace != "kube-system")
     | select(.metadata.deletionTimestamp == null)
     | [.metadata.namespace, .metadata.name, (.spec.nodeName // "-"),
-       ($zones[.spec.nodeName] // "-"), .status.phase] | @tsv'
+       ($zones[.spec.nodeName // ""] // "-"), .status.phase] | @tsv'
 }
 
 zone_counts() {
@@ -184,9 +184,15 @@ ch_query() {
     clickhouse-client --query "$1" 2>/dev/null
 }
 
-# Живые реплики шарда: сколько хостов кластера отвечает без ошибок связи.
+# Живые реплики шарда: сколько подов ClickHouse готово. Счётчик
+# system.clusters.errors_count для этого не годится — он обновляется только
+# после неудачных соединений, поэтому упавшую реплику показывает с задержкой.
 ch_alive_replicas() {
-  ch_query "SELECT count() FROM system.clusters WHERE cluster = '${CH_CLUSTER}' AND errors_count = 0"
+  kubectl -n clickhouse get pods -l "clickhouse.altinity.com/cluster=${CH_CLUSTER}" -o json 2>/dev/null |
+    jq '[.items[]
+         | select(.status.phase == "Running")
+         | select(all(.status.containerStatuses[]?; .ready))
+         | select(.metadata.deletionTimestamp == null)] | length'
 }
 
 # Кворум Keeper: запрос к system.zookeeper проходит, только пока он есть.
@@ -214,7 +220,7 @@ kafka_under_replicated() {
 }
 
 pg_hosts() {
-  yc managed-postgresql cluster list-hosts --cluster-name "${PG_CLUSTER}" --format json 2>/dev/null |
+  yc managed-postgresql hosts list --cluster-name "${PG_CLUSTER}" --format json 2>/dev/null |
     jq -r '[.[] | "\(.name // .fqdn)=\(.health // "?")/\(.role // "?")"] | join(" ")' 2>/dev/null || true
 }
 
@@ -296,7 +302,7 @@ spread_counts() {
     jq -r --argjson nodes "${nodes_json}" '
       ($nodes.items | INDEX(.metadata.name)
        | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
-      | [.items[] | ($zones[.spec.nodeName] // "?")]
+      | [.items[] | ($zones[.spec.nodeName // ""] // "?")]
       | group_by(.) | map("\(.[0])=\(length)") | join(" ")' 2>/dev/null || true
 }
 
@@ -372,6 +378,7 @@ t_ch_degraded=""
 t_node_ready=""
 t_pods_running=""
 t_sentry_ok=""
+t_kafka_degraded=""
 t_kafka_ok=""
 t_urfz_zero=""
 
@@ -405,7 +412,14 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_ch_degraded="${now}"
   fi
 
-  if [[ "$(kafka_pool_ready broker || echo 0)" -ge 2 && -z "${t_kafka_ok}" ]]; then
+  # Меньше двух готовых брокеров — кворум записи потерян. Возврат к двум
+  # фиксируем только после этой просадки, иначе в отчёт попадает момент
+  # старта, когда брокеры ещё целы и узел только объявили NotReady.
+  brokers_now="$(kafka_pool_ready broker || echo 0)"
+  if [[ "${brokers_now}" -lt 2 && -z "${t_kafka_degraded}" ]]; then
+    t_kafka_degraded="${now}"
+  fi
+  if [[ -n "${t_kafka_degraded}" && "${brokers_now}" -ge 2 && -z "${t_kafka_ok}" ]]; then
     t_kafka_ok="${now}"
   fi
 
@@ -504,6 +518,7 @@ cat >"${REPORT_JSON}" <<EOF
     "node_ready": ${t_node_ready:-null},
     "pods_in_zone_running": ${t_pods_running:-null},
     "sentry_back": ${t_sentry_ok:-null},
+    "kafka_brokers_below_2": ${t_kafka_degraded:-null},
     "kafka_two_brokers": ${t_kafka_ok:-null},
     "kafka_under_replicated_zero": ${t_urfz_zero:-null},
     "duration": ${duration}
@@ -550,7 +565,8 @@ cat >"${REPORT_MD}" <<EOF
 | Узел \`Ready\` снова | $(fmt "${t_node_ready}") |
 | Поды зоны \`Running\` | $(fmt "${t_pods_running}") |
 | Sentry отвечает | $(fmt "${t_sentry_ok}") |
-| Два брокера Kafka готовы | $(fmt "${t_kafka_ok}") |
+| Готовых брокеров Kafka меньше двух | $(fmt "${t_kafka_degraded}") |
+| Два брокера Kafka готовы снова | $(fmt "${t_kafka_ok}") |
 | Under-replicated partitions = 0 | $(fmt "${t_urfz_zero}") |
 | Полное восстановление | ${duration} |
 

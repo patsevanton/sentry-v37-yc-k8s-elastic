@@ -1,8 +1,8 @@
-# Развёртывание Sentry v36.2.0 в Yandex Cloud на Kubernetes
+# Развёртывание Sentry v37.0.0 в Yandex Cloud на Kubernetes
 
 ## Цели статьи
 
-Статья описывает процесс развёртывания Sentry v36.2.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
+Статья описывает процесс развёртывания Sentry v37.0.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
@@ -161,6 +161,8 @@ kubectl get crd | grep monitoring.coreos.com
 Нужен уже установленный **ingress-nginx** с классом `nginx` или Gateway API.
 
 Terraform ставит ingress-nginx сам (`helm_release.ingress_nginx` в `k8s.tf`) из upstream-чарта `https://kubernetes.github.io/ingress-nginx` версии **4.15.1**. OCI-чарт Yandex Marketplace из `cr.yandex` не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. Образы upstream-чарта лежат в `registry.k8s.io`, который из кластера доступен.
+
+Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB чарта (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
 ```bash
 kubectl create namespace vmks
@@ -323,7 +325,7 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 kubectl create namespace sentry
 helm repo add sentry https://sentry-kubernetes.github.io/charts
 helm repo update
-helm upgrade --install sentry sentry/sentry --version 36.2.0 -n sentry \
+helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
   -f values_sentry.yaml --timeout=7200s --create-namespace
 ```
 
@@ -338,6 +340,22 @@ echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
 > **sslip.io** — бесплатный wildcard-DNS: `<anything>.<IP>.sslip.io` всегда резолвится в `<IP>`. Не требует делегирования доменной зоны.
 
 **Relay** и **taskbroker** отдельно не настраиваются.
+
+#### Обновление чарта до 37.0.0
+
+В 37.0.0 два ломающих изменения:
+
+- **Redis переехал с `bitnamilegacy/redis` на официальный образ** `docker.io/redis` ([PR #2336](https://github.com/sentry-kubernetes/charts/pull/2336)). Сабчарт остаётся `bitnamicharts/redis` 17.11.3: старт-скрипты, `redis.conf` и health-пробы чарт рендерит сам, поэтому каталог данных (`/data`), формат AOF и PVC не меняются. На стенде после обновления master поднялся на существующем 46-мегабайтном AOF без потери буфера.
+- **Удалён `sentry.taskBroker.hooks.skipMigrateJob`** — замены-алиаса нет, вместо него `hooks.taskbrokerMigrate.enabled=false`. На стенде этот ключ не задан, менять values не пришлось.
+
+Остальные манифесты не изменились: `helm template` для 36.2.0 и 37.0.0 с текущими values отличается только версией чарта в лейблах и образом Redis.
+
+```bash
+helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
+  -f values_sentry.yaml --timeout=3600s --wait
+```
+
+После обновления проверьте, что все поды `Running`, а события доходят: `sentry-taskbroker-*` перезапускаются на новом образе, `sentry-sentry-redis-master-0` поднимается на прежнем PVC.
 
 #### Обновление чарта до 36.2.0
 
@@ -373,9 +391,19 @@ kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
 
 После установки Sentry (**§6**) и VictoriaMetrics K8s Stack (**§3**) поднимите [sentry-prometheus-exporter](https://github.com/italux/sentry-prometheus-exporter) ([манифест](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/sentry-prometheus-exporter.yaml)): метрики на порту **9790**, путь `/metrics/`.
 
-> **Токен создаётся только вручную через UI Sentry** — автоматизировать создание API-токена невозможно, т.к. Sentry не предоставляет API для выпуска токенов внутренних интеграций.
+> Токен можно выпустить и без UI — прямо в базе Sentry через `sentry shell` (так же делает [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/deploy-demo.sh)); UI-шаг ниже нужен, если хочется видеть интеграцию в списке.
+>
+> ```bash
+> kubectl -n sentry exec deploy/sentry-web -- sentry shell -c "
+> from sentry.models import User, ApiToken
+> u = User.objects.filter(is_superuser=True).order_by('id').first()
+> t = ApiToken.objects.create(user=u, name='prometheus-exporter',
+>     scope_list=['org:read','project:read','project:releases','event:read','member:read'])
+> print('TOKEN=' + t.token)
+> "
+> ```
 
-1. Создайте токен в UI Sentry: **Settings → Developer Settings → Custom Integrations → Create New Integration** (тип **Internal Integration**). В **Permissions** задайте **Read** для Organization, Project, Issue & Event; для Release выберите **Admin** (только так токен получит `project:releases`). Скопируйте токен после сохранения. Подробнее: [Internal Integration](https://docs.sentry.io/product/integrations/integration-platform/internal-integration/), [как создать auth token](https://docs.sentry.io/api/guides/create-auth-token/).
+1. Либо выпустите токен в UI Sentry: **Settings → Developer Settings → Custom Integrations → Create New Integration** (тип **Internal Integration**). В **Permissions** задайте **Read** для Organization, Project, Issue & Event; для Release выберите **Admin** (только так токен получит `project:releases`). Скопируйте токен после сохранения. Подробнее: [Internal Integration](https://docs.sentry.io/product/integrations/integration-platform/internal-integration/), [как создать auth token](https://docs.sentry.io/api/guides/create-auth-token/).
 
 2. Создайте Secret и примените манифесты:
 
@@ -384,6 +412,8 @@ kubectl -n sentry create secret generic sentry-auth-token --from-literal=token='
 kubectl apply -f k8s/sentry-prometheus-exporter.yaml
 kubectl apply -f k8s/vmscrape-sentry-prometheus-exporter.yaml
 ```
+
+> **Скоупы экспортёра — только чтение, и демо-скрипту они не подходят.** [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/deploy-demo.sh) (§9) создаёт проекты и DSN, ему нужны `org:write` и `project:write`. Скрипт проверяет `access` токена и, если прав на запись нет, выпускает отдельный токен в Secret `sentry-demo-token`; `sentry-auth-token` остаётся read-only для экспортёра.
 
 3. Импортируйте дашборд [dashboard/sentry-issues-events-overview.json](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/dashboard/sentry-issues-events-overview.json) в Grafana (`Dashboards → New → Import`).
 
@@ -493,7 +523,7 @@ kubectl -n ingress-nginx get svc
 
 Два HTTP-сервиса (Python / FastAPI и Node.js / Express) с одинаковыми маршрутами для проверки self-hosted Sentry: исключения, сообщения, транзакции, breadcrumbs, контекст.
 
-> 📋 Полная сводка возможностей Sentry v36 и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
+> 📋 Полная сводка возможностей Sentry и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
 
 #### Маршруты
 
@@ -525,7 +555,7 @@ DSN создаётся автоматически: `scripts/deploy-demo.sh` за
 ./scripts/deploy-demo.sh
 ```
 
-Скрипт берёт `SENTRY_URL` из `terraform output -raw sentry_url`, находит или создаёт API-токен Sentry (Secret `sentry/sentry-auth-token`), создаёт проекты и DSN, применяет Deployment и Service демо-клиентов, ждёт rollout и проверяет, что issues появились.
+Скрипт берёт `SENTRY_URL` из `terraform output -raw sentry_url`, находит или создаёт API-токен Sentry (Secret `sentry/sentry-demo-token`), создаёт проекты и DSN, применяет Deployment и Service демо-клиентов, ждёт rollout и проверяет, что issues появились.
 
 Переменные: `SENTRY_URL`, `SENTRY_ORG` (по умолчанию `sentry`), `SENTRY_TEAM` (`sentry`), `DEMO_NAMESPACE_PYTHON`, `DEMO_NAMESPACE_NODE`.
 
@@ -579,9 +609,11 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 
 **Примеры экспериментов:**
 
-- [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`PodChaos`)
-- [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms до ClickHouse на 5 минут (`NetworkChaos`)
+- [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
+- [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
 - [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
+
+> В Chaos Mesh 2.8 у `PodChaos` больше нет поля `spec.scheduler`: периодичность задаётся через `Schedule`, у `NetworkChaos` с `target` обязателен `spec.target.mode`.
 
 Применение:
 
@@ -593,7 +625,7 @@ kubectl apply -f k8s/chaos/delay-clickhouse.yaml
 Остановка эксперимента:
 
 ```bash
-kubectl -n chaos-mesh delete podchaos kill-sentry-web
+kubectl -n chaos-mesh delete schedule kill-sentry-web
 kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 ```
 
@@ -652,7 +684,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
 | Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/TODO.md) |
-| ingress-nginx | балансировщик внешний, поды контроллера на живых узлах | адрес Sentry резолвится и отвечает |
+| ingress-nginx | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
 Провалом считаются: потеря кворума Keeper, остановка записи в Kafka, поды зоны, оставшиеся `Pending` после `Ready` узла (кроме зонального PVC — он возвращается только со своей зоной), и Sentry, не восстановившийся за `--wait-timeout`.
@@ -682,8 +714,42 @@ kubectl -n clickhouse exec <под> -c clickhouse -- \
   clickhouse-client --query "SELECT count() FROM system.clusters WHERE cluster='sentry-cluster' AND errors_count=0"
 kubectl -n kafka get pods -o wide
 kubectl -n kafka get kafka kafka-cluster -o jsonpath='{.status.conditions}'
-yc managed-postgresql cluster list-hosts --cluster-name sentry-pg-managed
+yc managed-postgresql hosts list --cluster-name sentry-pg-managed
 curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 ```
 
-Замеры на этом стенде ещё не сняты: раздел добавлен, когда кластер был недоступен. После первого прогона таблицу таймингов из `report.md` можно перенести в статью — формат тот же, что у стендов Redis/Valkey и PostgreSQL.
+**Замеры на стенде (02.12.2026, зона `ru-central1-e`).** Стенд 3 зоны A/D/E, K8s 1.35.1, Sentry 37.0.0. Остановлена ВМ `bg0eb2ck5lum417bvrv4` (узел `cl1lk296ndg7escd3f5j-erov`); в зоне на момент старта было 21 под.
+
+| Событие | С, от остановки |
+|---|---|
+| ВМ остановлена | 65 |
+| Узел `NotReady` | 65 |
+| Sentry не отвечает | 65 |
+| Реплик ClickHouse меньше 3 | — |
+| Готовых брокеров Kafka меньше двух | — |
+| Узел `Ready` снова | 147 |
+| Sentry отвечает | 147 |
+| Under-replicated partitions = 0 | 201 |
+| Поды зоны `Running` | 733 |
+| Полное восстановление | 779 |
+
+| Показатель | До | После |
+|---|---|---|
+| Живых реплик ClickHouse | 3 | 3 |
+| Кворум Keeper | ok | ok |
+| Брокеров Kafka Ready | 3 | 3 |
+| Контроллеров Kafka Ready | 3 | 3 |
+| Under-replicated partitions | 0 | 0 |
+| Подов зоны `Running` | 21 | 21 |
+| Sentry HTTP | — | 302 |
+| PostgreSQL | MASTER A + REPLICA D | MASTER A + REPLICA D |
+
+Что показал прогон:
+
+- **Кворум не терялся ни в одном компоненте.** Keeper отвечал на `system.zookeeper` всё время, Kafka на двух брокерах держала `min.insync.replicas=2` и вернула `under-replicated partitions` к нулю за 3 минуты, ClickHouse продолжал отдавать запросы с двух реплик. Реплика ClickHouse в зоне E перезапустилась (`RESTARTS 1`), но в таблицу это не попало: прогон шёл на старой версии счётчика, который смотрел `system.clusters.errors_count`, а он обновляется только после неудачных соединений. Скрипт теперь считает готовые поды ClickHouse и такую просадку увидит.
+- **Внешний доступ пропал на ~80 с.** Причина — единственная реплика `ingress-nginx`: контроллер жил именно в зоне E, и после остановки узла Sentry не отвечал, пока под не переехал на живой узел (балансировщик в это время отдавал ошибку или таймаут). Это не дефект Sentry и не потеря данных. Исправлено: `helm_release.ingress_nginx` теперь ставит две реплики с жёстким разведением по зонам (`k8s.tf`), потеря реплики проверена удалением пода — адрес отвечал `200` без перерыва.
+- **Дольше всего возвращался под ClickHouse с зональным PVC (733 с).** Остальные поды зоны поднялись раньше; `730` из `779` секунд — это отсоединение и присоединение `yc-network-ssd` к пересозданному узлу, а не деградация Sentry.
+- **Managed PostgreSQL не переключался:** в зоне E хостов нет, стенд это пережил без изменений в базе.
+- **Узел вернула node group.** `restore_action` в отчёте — `none`: ВМ пересоздана managed node group (`auto repair`), вручную `yc compute instance start` не понадобился.
+
+Отчёты этого прогона лежат в `artifacts/zone-failure-20261202T110357Z/` (каталог в `.gitignore`).

@@ -44,9 +44,27 @@ if ! kubectl -n "${NAMESPACE}" get deploy sentry-web >/dev/null 2>&1; then
 fi
 
 # --- 1. Sentry auth token -----------------------------------------------------
+# Демо-скрипту нужны write-скоупы. В README §7 шаг с экспортёром кладёт в
+# sentry-auth-token read-only токен: на нём создание проектов падает с 403.
+# Поэтому у демо отдельный Secret — sentry-demo-token. Старый
+# sentry-auth-token читается как fallback для стендов, где он ещё write.
 token_from_secret() {
-  kubectl -n "${NAMESPACE}" get secret sentry-auth-token \
-    -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null || true
+  local key token
+  for key in sentry-demo-token sentry-auth-token; do
+    token="$(kubectl -n "${NAMESPACE}" get secret "${key}" \
+      -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+    if [[ -n "${token}" ]]; then
+      printf '%s' "${token}"
+      return
+    fi
+  done
+}
+
+token_can_write() {
+  local access
+  access="$(curl -s -H "Authorization: Bearer ${SENTRY_AUTH_TOKEN}" --max-time 30 \
+    "${SENTRY_URL}/api/0/organizations/${SENTRY_ORG}/" | jq -r '.access // [] | join(" ")')"
+  [[ " ${access} " == *" project:write "* && " ${access} " == *" org:write "* ]]
 }
 
 create_token() {
@@ -73,17 +91,22 @@ print(token.token)
 
 SENTRY_AUTH_TOKEN="${SENTRY_AUTH_TOKEN:-$(token_from_secret)}"
 
+if [[ -n "${SENTRY_AUTH_TOKEN}" ]] && ! token_can_write; then
+  echo "==> найденный токен без прав на запись (read-only токен экспортёра), выпускаю отдельный"
+  SENTRY_AUTH_TOKEN=""
+fi
+
 if [[ -z "${SENTRY_AUTH_TOKEN}" ]]; then
-  echo "==> API-токен Sentry не найден, создаю через sentry shell"
+  echo "==> выпускаю write-токен для демо через sentry shell"
   SENTRY_AUTH_TOKEN="$(create_token)"
   if [[ -z "${SENTRY_AUTH_TOKEN}" ]]; then
     echo "ERROR: не удалось создать API-токен Sentry" >&2
     exit 1
   fi
-  kubectl -n "${NAMESPACE}" create secret generic sentry-auth-token \
+  kubectl -n "${NAMESPACE}" create secret generic sentry-demo-token \
     --from-literal=token="${SENTRY_AUTH_TOKEN}" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  echo "==> токен сохранён в Secret ${NAMESPACE}/sentry-auth-token"
+  echo "==> токен сохранён в Secret ${NAMESPACE}/sentry-demo-token"
 fi
 
 if [[ "$(curl -s -o /dev/null -w '%{http_code}' \
