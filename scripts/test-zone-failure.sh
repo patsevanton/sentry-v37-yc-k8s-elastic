@@ -202,6 +202,21 @@ keeper_ok() {
   [[ -n "${value}" ]]
 }
 
+# Поды остановленного узла вернулись: каждый либо снова Running, либо исчез
+# (переехал под новым именем на другой узел или был удалён).
+node_pods_recovered() {
+  [[ ${#pods_before_node[@]} -eq 0 ]] && return 0
+  local state name phase
+  state="$(kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.status.phase}{"\n"}{end}')"
+  for name in "${pods_before_node[@]}"; do
+    phase="$(awk -v key="${name}" '$1 == key {print $2; exit}' <<<"${state}")"
+    if [[ -n "${phase}" && "${phase}" != "Running" && "${phase}" != "Succeeded" ]]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
 kafka_pool_ready() {
   local pool="$1"
   kubectl -n kafka get pods -l "strimzi.io/pool-name=${pool}" -o json 2>/dev/null |
@@ -235,6 +250,15 @@ zone_ready_nodes() {
   kubectl get nodes -l "topology.kubernetes.io/zone=${ZONE}" -o json 2>/dev/null |
     jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length' 2>/dev/null ||
     echo 0
+}
+
+# Состояние именно остановленного узла: True/False, пусто — узел исчез.
+# Отказ зоны по «в зоне не осталось Ready-узлов» не годится: в зоне может
+# быть несколько узлов, и остановка одного её не обнуляет.
+node_ready_state() {
+  kubectl get node "${NODE}" -o json 2>/dev/null |
+    jq -r '.status.conditions[]? | select(.type == "Ready") | .status' 2>/dev/null ||
+    true
 }
 
 zone_node_names() {
@@ -365,6 +389,18 @@ ch_before="$(ch_alive_replicas || true)"
 brokers_before="$(kafka_pool_ready broker || true)"
 pods_in_zone_before="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
 
+nodes_in_zone_before="$(zone_ready_nodes)"
+
+# Поды, которые стоят именно на останавливаемом узле: по ним проверяем
+# восстановление. Считать поды всей зоны нельзя — часть из них после отказа
+# переезжает в другую зону, и порог «как было» в зоне уже не достигается.
+mapfile -t pods_before_node < <(
+  kubectl get pods -A --field-selector "spec.nodeName=${NODE}" -o json |
+    jq -r '.items[]
+           | select(.metadata.namespace != "kube-system")
+           | "\(.metadata.namespace)/\(.metadata.name)"'
+)
+
 # --- отказ ------------------------------------------------------------------
 
 log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
@@ -387,7 +423,8 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   now="$(elapsed)"
 
   zone_ready="$(zone_ready_nodes)"
-  if [[ "${zone_ready}" -eq 0 && -z "${t_notready}" ]]; then
+  node_state="$(node_ready_state)"
+  if [[ "${node_state}" != "True" && -z "${t_notready}" ]]; then
     t_notready="${now}"
   fi
 
@@ -423,11 +460,14 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_kafka_ok="${now}"
   fi
 
-  zone_running="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
-  if [[ "${zone_ready}" -ge 1 && "${zone_running}" -ge "${pods_in_zone_before}" && -z "${t_pods_running}" ]]; then
+  if [[ "${zone_ready}" -ge 1 && -z "${t_pods_running}" ]] && node_pods_recovered; then
     t_pods_running="${now}"
   fi
-  if [[ "${zone_ready}" -ge 1 && -z "${t_node_ready}" ]]; then
+  # Узел вернулся сам или его пересоздала группа узлов под тем же именем;
+  # если имя сменилось, считаем зону восстановленной, когда в ней снова
+  # столько же Ready-узлов, сколько было до отказа.
+  if [[ -z "${t_node_ready}" && -n "${t_notready}" ]] &&
+     { [[ "${node_state}" == "True" ]] || [[ "${zone_ready}" -ge "${nodes_in_zone_before}" ]]; }; then
     t_node_ready="${now}"
   fi
 
