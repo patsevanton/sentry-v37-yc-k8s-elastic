@@ -1,0 +1,23 @@
+# Раз в 10 минут убивает master Redis чарта Sentry.
+# Redis работает без Sentinel: пока под пересоздаётся, кэш и буфер событий
+# недоступны, а несохранённый хвост AOF теряется. Проверяет, что ingest и web
+# переживают перезапуск единственного master, а не копят ошибки.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: kill-redis-master
+  namespace: chaos-mesh
+spec:
+  schedule: '@every 10m'
+  historyLimit: 1
+  concurrencyPolicy: Forbid
+  type: PodChaos
+  podChaos:
+    action: pod-kill
+    mode: one
+    selector:
+      namespaces:
+        - sentry
+      labelSelectors:
+        app.kubernetes.io/name: sentry-redis
+        app.kubernetes.io/component: master

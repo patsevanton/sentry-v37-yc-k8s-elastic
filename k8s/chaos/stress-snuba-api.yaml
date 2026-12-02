@@ -1,0 +1,20 @@
+# На 5 минут нагружает CPU одного пода snuba-api на 80 %.
+# Под остаётся Running и Ready, деградация только по времени ответа:
+# проверяется, что ingest не встаёт, а запросы в ClickHouse просто замедляются.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: stress-snuba-api
+  namespace: chaos-mesh
+spec:
+  mode: one
+  selector:
+    namespaces:
+      - sentry
+    labelSelectors:
+      app.kubernetes.io/component: snuba-api
+  stressors:
+    cpu:
+      workers: 1
+      load: 80
+  duration: '5m'

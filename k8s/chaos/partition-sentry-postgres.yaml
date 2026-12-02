@@ -1,0 +1,26 @@
+# Обрывает трафик из namespace sentry к хостам Managed PostgreSQL на 5 минут.
+# PostgreSQL внешний для кластера, поэтому цель задаётся через externalTargets,
+# а не через selector. Проверяет переподключение после разрыва: snuba, web и
+# taskworker ходят в базу через PgBouncer на порту 6432.
+#
+# Хосты нужно взять для своего стенда — они уникальны:
+#   yc managed-postgresql hosts list --cluster-name sentry-pg-managed \
+#     --format json | jq -r '.[].name'
+# Здесь указаны хосты стенда из статьи (master в ru-central1-a,
+# replica в ru-central1-d).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: partition-sentry-postgres
+  namespace: chaos-mesh
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+      - sentry
+  direction: to
+  externalTargets:
+    - rc1a-u9odi9g0boe7m67l.mdb.yandexcloud.net
+    - rc1d-cmmv8dtfvcjuurrc.mdb.yandexcloud.net
+  duration: '5m'
