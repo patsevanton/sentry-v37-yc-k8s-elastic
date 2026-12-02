@@ -162,6 +162,8 @@ kubectl get crd | grep monitoring.coreos.com
 
 Terraform ставит ingress-nginx сам (`helm_release.ingress_nginx` в `k8s.tf`) из upstream-чарта `https://kubernetes.github.io/ingress-nginx` версии **4.15.1**. OCI-чарт Yandex Marketplace из `cr.yandex` не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. Образы upstream-чарта лежат в `registry.k8s.io`, который из кластера доступен.
 
+Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB чарта (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
+
 ```bash
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
@@ -682,7 +684,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
 | Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/TODO.md) |
-| ingress-nginx | балансировщик внешний, поды контроллера на живых узлах | адрес Sentry резолвится и отвечает |
+| ingress-nginx | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
 Провалом считаются: потеря кворума Keeper, остановка записи в Kafka, поды зоны, оставшиеся `Pending` после `Ready` узла (кроме зонального PVC — он возвращается только со своей зоной), и Sentry, не восстановившийся за `--wait-timeout`.
@@ -712,8 +714,42 @@ kubectl -n clickhouse exec <под> -c clickhouse -- \
   clickhouse-client --query "SELECT count() FROM system.clusters WHERE cluster='sentry-cluster' AND errors_count=0"
 kubectl -n kafka get pods -o wide
 kubectl -n kafka get kafka kafka-cluster -o jsonpath='{.status.conditions}'
-yc managed-postgresql cluster list-hosts --cluster-name sentry-pg-managed
+yc managed-postgresql hosts list --cluster-name sentry-pg-managed
 curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 ```
 
-Замеры на этом стенде ещё не сняты: раздел добавлен, когда кластер был недоступен. После первого прогона таблицу таймингов из `report.md` можно перенести в статью — формат тот же, что у стендов Redis/Valkey и PostgreSQL.
+**Замеры на стенде (02.12.2026, зона `ru-central1-e`).** Стенд 3 зоны A/D/E, K8s 1.35.1, Sentry 37.0.0. Остановлена ВМ `bg0eb2ck5lum417bvrv4` (узел `cl1lk296ndg7escd3f5j-erov`); в зоне на момент старта было 21 под.
+
+| Событие | С, от остановки |
+|---|---|
+| ВМ остановлена | 65 |
+| Узел `NotReady` | 65 |
+| Sentry не отвечает | 65 |
+| Реплик ClickHouse меньше 3 | — |
+| Готовых брокеров Kafka меньше двух | — |
+| Узел `Ready` снова | 147 |
+| Sentry отвечает | 147 |
+| Under-replicated partitions = 0 | 201 |
+| Поды зоны `Running` | 733 |
+| Полное восстановление | 779 |
+
+| Показатель | До | После |
+|---|---|---|
+| Живых реплик ClickHouse | 3 | 3 |
+| Кворум Keeper | ok | ok |
+| Брокеров Kafka Ready | 3 | 3 |
+| Контроллеров Kafka Ready | 3 | 3 |
+| Under-replicated partitions | 0 | 0 |
+| Подов зоны `Running` | 21 | 21 |
+| Sentry HTTP | — | 302 |
+| PostgreSQL | MASTER A + REPLICA D | MASTER A + REPLICA D |
+
+Что показал прогон:
+
+- **Кворум не терялся ни в одном компоненте.** Keeper отвечал на `system.zookeeper` всё время, Kafka на двух брокерах держала `min.insync.replicas=2` и вернула `under-replicated partitions` к нулю за 3 минуты, ClickHouse продолжал отдавать запросы с двух реплик. Реплика ClickHouse в зоне E перезапустилась (`RESTARTS 1`), но в таблицу это не попало: прогон шёл на старой версии счётчика, который смотрел `system.clusters.errors_count`, а он обновляется только после неудачных соединений. Скрипт теперь считает готовые поды ClickHouse и такую просадку увидит.
+- **Внешний доступ пропал на ~80 с.** Причина — единственная реплика `ingress-nginx`: контроллер жил именно в зоне E, и после остановки узла Sentry не отвечал, пока под не переехал на живой узел (балансировщик в это время отдавал ошибку или таймаут). Это не дефект Sentry и не потеря данных. Исправлено: `helm_release.ingress_nginx` теперь ставит две реплики с жёстким разведением по зонам (`k8s.tf`), потеря реплики проверена удалением пода — адрес отвечал `200` без перерыва.
+- **Дольше всего возвращался под ClickHouse с зональным PVC (733 с).** Остальные поды зоны поднялись раньше; `730` из `779` секунд — это отсоединение и присоединение `yc-network-ssd` к пересозданному узлу, а не деградация Sentry.
+- **Managed PostgreSQL не переключался:** в зоне E хостов нет, стенд это пережил без изменений в базе.
+- **Узел вернула node group.** `restore_action` в отчёте — `none`: ВМ пересоздана managed node group (`auto repair`), вручную `yc compute instance start` не понадобился.
+
+Отчёты этого прогона лежат в `artifacts/zone-failure-20261202T110357Z/` (каталог в `.gitignore`).
