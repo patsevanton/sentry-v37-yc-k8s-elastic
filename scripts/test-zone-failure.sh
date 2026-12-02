@@ -202,6 +202,21 @@ keeper_ok() {
   [[ -n "${value}" ]]
 }
 
+# Поды остановленного узла вернулись: каждый либо снова Running, либо исчез
+# (переехал под новым именем на другой узел или был удалён).
+node_pods_recovered() {
+  [[ ${#pods_before_node[@]} -eq 0 ]] && return 0
+  local state name phase
+  state="$(kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.status.phase}{"\n"}{end}')"
+  for name in "${pods_before_node[@]}"; do
+    phase="$(awk -v key="${name}" '$1 == key {print $2; exit}' <<<"${state}")"
+    if [[ -n "${phase}" && "${phase}" != "Running" && "${phase}" != "Succeeded" ]]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
 kafka_pool_ready() {
   local pool="$1"
   kubectl -n kafka get pods -l "strimzi.io/pool-name=${pool}" -o json 2>/dev/null |
@@ -365,6 +380,16 @@ ch_before="$(ch_alive_replicas || true)"
 brokers_before="$(kafka_pool_ready broker || true)"
 pods_in_zone_before="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
 
+# Поды, которые стоят именно на останавливаемом узле: по ним проверяем
+# восстановление. Считать поды всей зоны нельзя — часть из них после отказа
+# переезжает в другую зону, и порог «как было» в зоне уже не достигается.
+mapfile -t pods_before_node < <(
+  kubectl get pods -A --field-selector "spec.nodeName=${NODE}" -o json |
+    jq -r '.items[]
+           | select(.metadata.namespace != "kube-system")
+           | "\(.metadata.namespace)/\(.metadata.name)"'
+)
+
 # --- отказ ------------------------------------------------------------------
 
 log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
@@ -423,8 +448,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_kafka_ok="${now}"
   fi
 
-  zone_running="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
-  if [[ "${zone_ready}" -ge 1 && "${zone_running}" -ge "${pods_in_zone_before}" && -z "${t_pods_running}" ]]; then
+  if [[ "${zone_ready}" -ge 1 && -z "${t_pods_running}" ]] && node_pods_recovered; then
     t_pods_running="${now}"
   fi
   if [[ "${zone_ready}" -ge 1 && -z "${t_node_ready}" ]]; then
