@@ -29,7 +29,7 @@
 - Managed PostgreSQL — два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
 
-**Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/postgresql-managed.tf) объявлен блок:
+**Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf) объявлен блок:
 
 ```hcl
 extension {
@@ -66,7 +66,7 @@ ClickHouse для Sentry/Snuba развёрнут в Kubernetes через [Alti
 
 **0.1. Установка clickhouse-operator**
 
-Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/clickhouse-operator-values.yaml) (operator смотрит только namespace `clickhouse`).
+Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/clickhouse-operator-values.yaml) (operator смотрит только namespace `clickhouse`).
 
 
 # Обновить до https://github.com/Altinity/clickhouse-operator/releases/tag/release-0.27.4
@@ -212,7 +212,7 @@ kubectl -n keda get pods
 kubectl get crd | grep "keda.sh"
 ```
 
-Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Применяется после установки Sentry (§6) и мониторинга (§3, §7.1):
+Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Применяется после установки Sentry (§6) и мониторинга (§3, §7.1):
 
 ```bash
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
@@ -317,9 +317,9 @@ kubectl apply -f k8s/managed-pg-credentials.yaml
 
 ### 6. Установка Sentry
 
-**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя по отношению к чарту — это Strimzi в namespace `kafka` (§4.3); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4** (KEDA), **§4.3** (Strimzi Kafka), **§5** (Kafka credentials из Secret'а User Operator'а), **§5.1** (PostgreSQL credentials), затем команду ниже.
+**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя по отношению к чарту — это Strimzi в namespace `kafka` (§4.3); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4** (KEDA), **§4.3** (Strimzi Kafka), **§5** (Kafka credentials из Secret'а User Operator'а), **§5.1** (PostgreSQL credentials), затем команду ниже.
 
-Установка с `values_sentry.yaml` (генерируется из [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/values_sentry.yaml.tpl) через `terraform apply`): в файле заданы параметры ClickHouse из k8s-сервиса.
+Установка с `values_sentry.yaml` (генерируется из [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/values_sentry.yaml.tpl) через `terraform apply`): в файле заданы параметры ClickHouse из k8s-сервиса.
 
 ```bash
 kubectl create namespace sentry
@@ -363,11 +363,11 @@ helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
 
 На стенде taskbroker работает на SQLite: в `sentry.taskBroker` заданы только ресурсы, postgres-брокеров нет. Поэтому обновление на 36.2.0 не меняет манифесты, кроме версии чарта и сабчарта memcached (0.14.11 → 0.14.14).
 
-Перевести taskbroker на PostgreSQL в текущей конфигурации нельзя: чарт требует прямое подключение к primary и не допускает PgBouncer в transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с `pooling_mode = "TRANSACTION"` ([postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/postgresql-managed.tf)). Для перехода понадобится прямой доступ к primary и поднятый `max_connections`: каждая реплика открывает 128 соединений, migrate Job — ещё 64.
+Перевести taskbroker на PostgreSQL в текущей конфигурации нельзя: чарт требует прямое подключение к primary и не допускает PgBouncer в transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с `pooling_mode = "TRANSACTION"` ([postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf)). Для перехода понадобится прямой доступ к primary и поднятый `max_connections`: каждая реплика открывает 128 соединений, migrate Job — ещё 64.
 
 #### Автоскейлинг ingest-consumer-events (KEDA ScaledObject)
 
-После установки Sentry, KEDA (§4) и скрейпов Kafka (§7.1) примените манифест [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/keda-ingest-consumer-events.yaml) — `ScaledObject` для `sentry-ingest-consumer-events` с триггером по Kafka lag:
+После установки Sentry, KEDA (§4) и скрейпов Kafka (§7.1) примените манифест [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml) — `ScaledObject` для `sentry-ingest-consumer-events` с триггером по Kafka lag:
 
 ```bash
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
@@ -389,9 +389,9 @@ kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
 
 ### 7. Мониторинг Sentry (Prometheus exporter)
 
-После установки Sentry (**§6**) и VictoriaMetrics K8s Stack (**§3**) поднимите [sentry-prometheus-exporter](https://github.com/italux/sentry-prometheus-exporter) ([манифест](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/sentry-prometheus-exporter.yaml)): метрики на порту **9790**, путь `/metrics/`.
+После установки Sentry (**§6**) и VictoriaMetrics K8s Stack (**§3**) поднимите [sentry-prometheus-exporter](https://github.com/italux/sentry-prometheus-exporter) ([манифест](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/sentry-prometheus-exporter.yaml)): метрики на порту **9790**, путь `/metrics/`.
 
-> Токен можно выпустить и без UI — прямо в базе Sentry через `sentry shell` (так же делает [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/deploy-demo.sh)); UI-шаг ниже нужен, если хочется видеть интеграцию в списке.
+> Токен можно выпустить и без UI — прямо в базе Sentry через `sentry shell` (так же делает [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/scripts/deploy-demo.sh)); UI-шаг ниже нужен, если хочется видеть интеграцию в списке.
 >
 > ```bash
 > kubectl -n sentry exec deploy/sentry-web -- sentry shell -c "
@@ -413,9 +413,9 @@ kubectl apply -f k8s/sentry-prometheus-exporter.yaml
 kubectl apply -f k8s/vmscrape-sentry-prometheus-exporter.yaml
 ```
 
-> **Скоупы экспортёра — только чтение, и демо-скрипту они не подходят.** [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/deploy-demo.sh) (§9) создаёт проекты и DSN, ему нужны `org:write` и `project:write`. Скрипт проверяет `access` токена и, если прав на запись нет, выпускает отдельный токен в Secret `sentry-demo-token`; `sentry-auth-token` остаётся read-only для экспортёра.
+> **Скоупы экспортёра — только чтение, и демо-скрипту они не подходят.** [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/scripts/deploy-demo.sh) (§9) создаёт проекты и DSN, ему нужны `org:write` и `project:write`. Скрипт проверяет `access` токена и, если прав на запись нет, выпускает отдельный токен в Secret `sentry-demo-token`; `sentry-auth-token` остаётся read-only для экспортёра.
 
-3. Импортируйте дашборд [dashboard/sentry-issues-events-overview.json](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/dashboard/sentry-issues-events-overview.json) в Grafana (`Dashboards → New → Import`).
+3. Импортируйте дашборд [dashboard/sentry-issues-events-overview.json](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/dashboard/sentry-issues-events-overview.json) в Grafana (`Dashboards → New → Import`).
 
 4. Проверьте, что exporter работает корректно:
 
@@ -443,11 +443,11 @@ curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/query?query=sentry_open_issue_
 
 Метрики Kafka снимаются прямо с подов Strimzi, без Yandex Monitoring:
 
-- **JMX Prometheus Exporter** (`:9404`, конфиг [k8s/strimzi/kafka-metrics-configmap.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka-metrics-configmap.yaml)) — брокеры и контроллеры;
-- **Kafka Exporter** (`:9404`, `kafkaExporter` в [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka.yaml)) — лаг и offsets консьюмер-групп;
+- **JMX Prometheus Exporter** (`:9404`, конфиг [k8s/strimzi/kafka-metrics-configmap.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/strimzi/kafka-metrics-configmap.yaml)) — брокеры и контроллеры;
+- **Kafka Exporter** (`:9404`, `kafkaExporter` в [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/strimzi/kafka.yaml)) — лаг и offsets консьюмер-групп;
 - **Cluster Operator** — состояние кластера.
 
-Скрейпы описаны в [k8s/strimzi/vmscrape-kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/vmscrape-kafka.yaml). Снимаем по подам (`VMPodScrape`), а не по сервисам: JMX-порт `9404` есть у подов, но сервис `*-brokers` его не публикует.
+Скрейпы описаны в [k8s/strimzi/vmscrape-kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/strimzi/vmscrape-kafka.yaml). Снимаем по подам (`VMPodScrape`), а не по сервисам: JMX-порт `9404` есть у подов, но сервис `*-brokers` его не публикует.
 
 1. Примените скрейпы (namespace `vmks`, где работает VMAgent):
 
@@ -466,13 +466,13 @@ curl -s "http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:
 
 3. Дашборд для Managed Kafka из Yandex Monitoring больше не нужен и удалён. Для лага достаточно запроса `sum by (consumergroup) (kafka_consumergroup_lag)` в Grafana; готовый дашборд Sentry — `dashboard/sentry-issues-events-overview.json`.
 
-> Сервисный аккаунт `monitoring-viewer-sa` и API-ключ остались в Terraform ([monitoring.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/monitoring.tf), [docs/yc-monitoring-auth.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/yc-monitoring-auth.md)) — их можно переиспользовать для метрик других managed-сервисов Yandex Cloud.
+> Сервисный аккаунт `monitoring-viewer-sa` и API-ключ остались в Terraform ([monitoring.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/monitoring.tf), [docs/yc-monitoring-auth.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/docs/yc-monitoring-auth.md)) — их можно переиспользовать для метрик других managed-сервисов Yandex Cloud.
 
 ### 7.2. Мониторинг ClickHouse Operator в Grafana
 
 После установки clickhouse-operator (**§0.1**) и VictoriaMetrics K8s Stack (**§3**) подключите scrape метрик operator'а.
 
-Operator expose-ит Prometheus-метрики на порту **8888**. Манифест [k8s/vmscrape-clickhouse-operator.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/vmscrape-clickhouse-operator.yaml) создаёт `VMServiceScrape` в namespace `vmks` (где работает `VMAgent` из §3).
+Operator expose-ит Prometheus-метрики на порту **8888**. Манифест [k8s/vmscrape-clickhouse-operator.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/vmscrape-clickhouse-operator.yaml) создаёт `VMServiceScrape` в namespace `vmks` (где работает `VMAgent` из §3).
 
 ```bash
 kubectl apply -f k8s/vmscrape-clickhouse-operator.yaml
@@ -484,11 +484,11 @@ kubectl apply -f k8s/vmscrape-clickhouse-operator.yaml
 kubectl -n vmks get vmservicescrape clickhouse-operator
 ```
 
-Импортируйте дашборд ClickHouse Operator в Grafana (`Dashboards -> New -> Import`, загрузите JSON-файл, datasource — Prometheus/VictoriaMetrics). JSON-файл дашборда: [Altinity_ClickHouse_Operator_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/Altinity_ClickHouse_Operator_dashboard.json) — показывает состояние оператора: количество CR, reconcile latency, количество managed ClickHouseInstallation.
+Импортируйте дашборд ClickHouse Operator в Grafana (`Dashboards -> New -> Import`, загрузите JSON-файл, datasource — Prometheus/VictoriaMetrics). JSON-файл дашборда: [Altinity_ClickHouse_Operator_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/main/grafana-dashboard/Altinity_ClickHouse_Operator_dashboard.json) — показывает состояние оператора: количество CR, reconcile latency, количество managed ClickHouseInstallation.
 
 ### 7.3. Метрики самого ClickHouse
 
-Встроенный Prometheus-endpoint ClickHouse включён в `k8s/clickhouse/clickhouse-installation.yaml` (`spec.configuration.settings`, порт **9363**). Отдельный Service [k8s/clickhouse-prometheus-service.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse-prometheus-service.yaml) публикует этот порт: оператор Altinity не добавляет 9363 в свои headless-сервисы, а `VMServiceScrape` ищет порт по имени.
+Встроенный Prometheus-endpoint ClickHouse включён в `k8s/clickhouse/clickhouse-installation.yaml` (`spec.configuration.settings`, порт **9363**). Отдельный Service [k8s/clickhouse-prometheus-service.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/clickhouse-prometheus-service.yaml) публикует этот порт: оператор Altinity не добавляет 9363 в свои headless-сервисы, а `VMServiceScrape` ищет порт по имени.
 
 ```bash
 kubectl apply -f k8s/clickhouse-prometheus-service.yaml
@@ -523,7 +523,7 @@ kubectl -n ingress-nginx get svc
 
 Два HTTP-сервиса (Python / FastAPI и Node.js / Express) с одинаковыми маршрутами для проверки self-hosted Sentry: исключения, сообщения, транзакции, breadcrumbs, контекст.
 
-> 📋 Полная сводка возможностей Sentry и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
+> 📋 Полная сводка возможностей Sentry и их реализации в проекте — в [docs/sentry-capabilities.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/docs/sentry-capabilities.md). Там же — рекомендуемый порядок внедрения новых фич.
 
 #### Маршруты
 
@@ -609,9 +609,13 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 
 **Примеры экспериментов:**
 
-- [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
-- [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
-- [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
+- [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
+- [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
+- [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
+- [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); Redis без Sentinel, проверяется перезапуск единственного master
+- [k8s/chaos/kill-sentry-relay.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-relay.yaml) — убийство одного пода `sentry-relay` каждые 5 минут (`Schedule` + `PodChaos`); relay — точка приёма событий от SDK
+- [k8s/chaos/partition-sentry-postgres.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/partition-sentry-postgres.yaml) — разрыв сети из namespace `sentry` к хостам Managed PostgreSQL на 5 минут (`NetworkChaos` + `externalTargets`); хосты уникальны для стенда, их надо заменить
+- [k8s/chaos/stress-snuba-api.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/stress-snuba-api.yaml) — CPU-нагрузка 80 % на одном поде `snuba-api` 5 минут (`StressChaos`); под остаётся `Ready`, деградация только по времени ответа
 
 > В Chaos Mesh 2.8 у `PodChaos` больше нет поля `spec.scheduler`: периодичность задаётся через `Schedule`, у `NetworkChaos` с `target` обязателен `spec.target.mode`.
 
@@ -629,6 +633,19 @@ kubectl -n chaos-mesh delete schedule kill-sentry-web
 kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 ```
 
+**Что показали одиночные прогоны (02.12.2026).** Каждый эксперимент запускался один раз на 60–90 секунд, чтобы проверить, что он действительно срабатывает; потом удалялся.
+
+| Эксперимент | Что видели |
+|---|---|
+| `PodChaos` kill Redis master | Sentry отвечал `200` всё время, но relay ~70 секунд писал `failed to communicate with redis`. Под переехал на другой узел, а PVC (`ReadWriteOnce`) не мог отцепиться: `Multi-Attach error`, `AttachVolume.Attach succeeded` только через 50 с. События, которые в это окно лежали в буфере Redis, потеряны вместе с AOF-хвостом. |
+| `PodChaos` kill `sentry-relay` | Под убит, новый создан за ~20 секунд, Sentry и ingest не заметили: реплик relay несколько, трафик обслуживали остальные. |
+| `NetworkChaos` partition к PostgreSQL | Во время 45-секундного разрыва первая проба дала `000`, следующая сразу `200`; в логах `sentry-web` и `snuba-api` ошибок соединения нет — переживают за счёт пула и ретраев. |
+| `StressChaos` на `snuba-api` | Под упёрся в свой лимит: cgroup потреблял 0.50 ядра из `limits.cpu: 500m`, throttling 4.4 с из 10 с. Sentry отвечал `200`, ingest не встал. |
+
+`TimeChaos` в набор не вошёл: на этом стенде он рапортует `AllInjected`, но часы внутри контейнера не сдвигаются (метки времени в логах `sentry-web` совпадают с хостом). Проверка с ним была бы ложноположительной — сначала надо разобраться с time-неймспейсами на узлах.
+
+Проверять `kubectl -n chaos-mesh get podchaos,networkchaos,stresschaos,timechaos,schedule` после прогона: `Schedule` остаётся и стреляет снова, разовые объекты надо удалять.
+
 ### 11. Отказ зоны: тест устойчивости
 
 Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-e`), по одной node group в каждой. Отказ зоны проверяется остановкой узла. Это не `drain`: поды не вытесняются, а теряют узел вместе с зоной. Сценарий разрушительный — запускайте его только на одноразовом стенде.
@@ -637,13 +654,13 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 | Компонент | Манифест | Что даёт 1/1/1 |
 |---|---|---|
-| ClickHouse | [k8s/clickhouse/clickhouse-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse/clickhouse-installation.yaml) | три реплики одного шарда в трёх зонах, потеря зоны оставляет две |
-| ClickHouse Keeper | [k8s/clickhouse/clickhouse-keeper-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/clickhouse/clickhouse-keeper-installation.yaml) | кворум 2 из 3 переживает потерю зоны, а не остаётся с одним голосом |
-| Kafka (брокеры и контроллеры) | [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/k8s/strimzi/kafka.yaml) | по одному брокеру и контроллеру на зону; `min.insync.replicas=2` продолжает выполняться |
+| ClickHouse | [k8s/clickhouse/clickhouse-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/clickhouse/clickhouse-installation.yaml) | три реплики одного шарда в трёх зонах, потеря зоны оставляет две |
+| ClickHouse Keeper | [k8s/clickhouse/clickhouse-keeper-installation.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/clickhouse/clickhouse-keeper-installation.yaml) | кворум 2 из 3 переживает потерю зоны, а не остаётся с одним голосом |
+| Kafka (брокеры и контроллеры) | [k8s/strimzi/kafka.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/strimzi/kafka.yaml) | по одному брокеру и контроллеру на зону; `min.insync.replicas=2` продолжает выполняться |
 
 Ограничение жёсткое намеренно: на мягком `ScheduleAnyway` планировщик может собрать две реплики в одной зоне, и тогда отказ именно этой зоны роняет кворум. Раскладка действует при планировании — уже запущенные поды не переезжают. Применение манифестов меняет StatefulSet, и операторы перекатывают поды по одному; после переката проверьте `kubectl get pods -o wide`, что поды действительно разложены по зонам.
 
-**Как запускать.** Проверку выполняет [scripts/test-zone-failure.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/scripts/test-zone-failure.sh):
+**Как запускать.** Проверку выполняет [scripts/test-zone-failure.sh](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/scripts/test-zone-failure.sh):
 
 ```bash
 # интерактивно: покажет узел и спросит подтверждение
@@ -683,7 +700,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Kafka | в зоне теряются один брокер и один контроллер, остаются 2 + 2 | запись с `acks=all` не останавливается, `under-replicated partitions` больше нуля в окне отказа и возвращается к нулю после |
 | Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
-| Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/master/TODO.md) |
+| Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/TODO.md) |
 | ingress-nginx | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
