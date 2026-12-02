@@ -637,7 +637,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 | Эксперимент | Что видели |
 |---|---|
-| `PodChaos` kill Redis master | Sentry отвечал `200` всё время, но relay ~70 секунд писал `failed to communicate with redis`. Под переехал на другой узел, а PVC (`ReadWriteOnce`) не мог отцепиться: `Multi-Attach error`, `AttachVolume.Attach succeeded` только через 50 с. События, которые в это окно лежали в буфере Redis, потеряны вместе с AOF-хвостом. |
+| `PodChaos` kill Redis master | Sentry отвечал `200` всё время, но relay ~70 секунд писал `failed to communicate with redis`. Под переехал на другой узел, а PVC (`ReadWriteOnce`) не мог отцепиться: `Multi-Attach error`, `AttachVolume.Attach succeeded` только через 50 с. Реплика Redis при этом не спасает: она пингует master по DNS и перезапускается вместе с ним, а Sentry подключён только к сервису master (`appendfsync everysec`, так что сам AOF теряет не больше секунды; всё окно relay не мог писать события, и SDK их ретраил). |
 | `PodChaos` kill `sentry-relay` | Под убит, новый создан за ~20 секунд, Sentry и ingest не заметили: реплик relay несколько, трафик обслуживали остальные. |
 | `NetworkChaos` partition к PostgreSQL | Во время 45-секундного разрыва первая проба дала `000`, следующая сразу `200`; в логах `sentry-web` и `snuba-api` ошибок соединения нет — переживают за счёт пула и ретраев. |
 | `StressChaos` на `snuba-api` | Под упёрся в свой лимит: cgroup потреблял 0.50 ядра из `limits.cpu: 500m`, throttling 4.4 с из 10 с. Sentry отвечал `200`, ingest не встал. |
