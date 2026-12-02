@@ -158,7 +158,7 @@ pod_zone_table() {
     | select(.metadata.namespace != "kube-system")
     | select(.metadata.deletionTimestamp == null)
     | [.metadata.namespace, .metadata.name, (.spec.nodeName // "-"),
-       ($zones[.spec.nodeName] // "-"), .status.phase] | @tsv'
+       ($zones[.spec.nodeName // ""] // "-"), .status.phase] | @tsv'
 }
 
 zone_counts() {
@@ -296,7 +296,7 @@ spread_counts() {
     jq -r --argjson nodes "${nodes_json}" '
       ($nodes.items | INDEX(.metadata.name)
        | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
-      | [.items[] | ($zones[.spec.nodeName] // "?")]
+      | [.items[] | ($zones[.spec.nodeName // ""] // "?")]
       | group_by(.) | map("\(.[0])=\(length)") | join(" ")' 2>/dev/null || true
 }
 
