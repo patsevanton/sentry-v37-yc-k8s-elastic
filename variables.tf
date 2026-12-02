@@ -5,6 +5,12 @@ variable "folder_id" {
 }
 
 
+variable "sentry_cleanup_days" {
+  description = "Sentry data retention in days (cleanup job); the nodestore bucket expires objects one day later"
+  type        = number
+  default     = 90
+}
+
 variable "sentry_incluster_kafka_enabled" {
   description = "Use in-chart Kafka instead of external Strimzi Kafka"
   type        = bool
