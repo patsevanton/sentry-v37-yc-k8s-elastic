@@ -1,4 +1,12 @@
 grafana:
+  # Без PVC Grafana держит dashboards и настройки в emptyDir: при переезде
+  # пода (например, при отказе зоны) импортированные дашборды пропадают.
+  persistence:
+    enabled: true
+    storageClassName: yc-network-ssd
+    size: 1Gi
+    accessModes:
+      - ReadWriteOnce
   resources:
     requests:
       cpu: 50m
