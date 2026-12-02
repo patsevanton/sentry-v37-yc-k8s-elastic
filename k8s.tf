@@ -204,6 +204,24 @@ resource "helm_release" "ingress_nginx" {
   values = [
     yamlencode({
       controller = {
+        # Две реплики в разных зонах: с одной репликой отказ её зоны роняет
+        # весь внешний доступ (на тесте отказа зоны Sentry был недоступен
+        # ~80 с, пока под не переехал на живой узел).
+        replicaCount = 2
+        topologySpreadConstraints = [
+          {
+            maxSkew           = 1
+            topologyKey       = "topology.kubernetes.io/zone"
+            whenUnsatisfiable = "DoNotSchedule"
+            labelSelector = {
+              matchLabels = {
+                "app.kubernetes.io/name"      = "ingress-nginx"
+                "app.kubernetes.io/instance"  = "ingress-nginx"
+                "app.kubernetes.io/component" = "controller"
+              }
+            }
+          }
+        ]
         service = {
           loadBalancerIP = local.ingress_public_ip
         }
