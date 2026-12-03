@@ -69,39 +69,39 @@ cache:
 
 redis:
   enabled: ${redis_enabled}
-  # Redis — буфер событий Sentry. Без maxmemory набор растёт вместе с потоком:
-  # на нагрузочном тесте 300 событий/с AOF перевалил за 2 ГБ и под уходил в
-  # OOMKilled, роняя ingest (консьюмеры получали `connection refused`).
-  # allkeys-lru вместо noeviction: при переполнении Redis вытесняет старые
-  # ключи буфера и продолжает принимать записи. С noeviction буфер упирается
-  # в maxmemory и relay перестаёт отдавать события в Kafka — конвейер встаёт
-  # целиком, что хуже потери части буфера. Строки про AOF ниже — дефолт
-  # сабчарта redis, их нельзя терять при переопределении commonConfiguration.
+  # Redis — кэш project config, счётчики rate limit и буфер событий перед
+  # Kafka. На нагрузочном тесте 300 событий/с набор перевалил за 2 ГБ, и под
+  # уходил в OOMKilled; с noeviction буфер упирался в maxmemory и relay
+  # переставал отдавать события в Kafka — конвейер вставал целиком.
+  #
+  # allkeys-lru: при переполнении вытесняются старые ключи, и приём
+  # продолжается. Для кэша и буфера это приемлемо: принятые события уже
+  # лежат в Kafka, при вытеснении теряется только то, что до неё не доехало.
+  #
+  # Персистентность выключена намеренно. AOF на каждом событии — это лишние
+  # IOPS на SSD и fork при rewrite; после рестарта Redis теряется только
+  # неотданный буфер, а не данные Sentry (они в PostgreSQL, ClickHouse и S3).
   commonConfiguration: |-
-    # Enable AOF https://redis.io/topics/persistence#append-only-file
-    appendonly yes
-    # Disable RDB persistence, AOF persistence already enabled.
+    appendonly no
     save ""
-    maxmemory 3gb
+    maxmemory 8gb
     maxmemory-policy allkeys-lru
   master:
     resources:
       requests:
-        cpu: 250m
-        memory: 128Mi
+        cpu: 500m
+        memory: 1Gi
       limits:
-        # Redis — буфер событий Sentry. Если Kafka недоступна, буфер растёт,
-        # и при лимите 1Gi под ловил OOMKilled (AOF доходил до ~1 ГБ).
-        cpu: 1000m
-        memory: 4Gi
+        cpu: 2
+        memory: 10Gi
   replica:
     resources:
       requests:
-        cpu: 250m
-        memory: 128Mi
+        cpu: 500m
+        memory: 1Gi
       limits:
-        cpu: 1000m
-        memory: 4Gi
+        cpu: 2
+        memory: 10Gi
 %{ if external_redis_enabled ~}
 externalRedis:
   host: "${external_redis.host}"
@@ -162,15 +162,18 @@ relay:
         memory: 256Mi
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
+      cpu: 300m
+      memory: 512Mi
     limits:
-      cpu: 500m
-      memory: 1Gi
+      # Лимит 500m упирался уже на 160 событиях/с по 16 КиБ: relay разбирает
+      # и сжимает тело запроса, и это чистый CPU. 2 CPU на под дают запас до
+      # 800–1000 событий/с при 5–6 репликах.
+      cpu: 2
+      memory: 2Gi
   autoscaling:
     enabled: true
     minReplicas: 1
-    maxReplicas: 3
+    maxReplicas: 6
     targetCPUUtilizationPercentage: 70
 
 vroom:
@@ -260,13 +263,22 @@ sentry:
   taskWorker:
     livenessProbe:
       initialDelaySeconds: 30
+    # Скейлится обычным HPA по CPU: воркер берёт задачи из taskbroker'а по
+    # gRPC, а не из Kafka, поэтому Kafka lag для него не метрика. Дефолтная
+    # одна реплика не разгребает очередь группировки на высоком потоке.
+    replicas: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 60
     resources:
       requests:
-        cpu: 200m
-        memory: 1536Mi
+        cpu: 300m
+        memory: 1Gi
       limits:
-        cpu: 1000m
-        memory: 2Gi
+        cpu: 2
+        memory: 3Gi
   taskScheduler:
     resources:
       requests:
@@ -285,14 +297,16 @@ sentry:
         memory: 1Gi
   ingestConsumerEvents:
     # --processes для arroyo-консьюмера: без него под обрабатывает ~20–28
-    # событий/с на процесс, то есть 3 партиции × 1 процесс не держат даже
-    # 100 событий/с. Замер на стенде: 2 процесса на под дают ~110 событий/с
-    # при трёх партициях и ~250–300 при шести (см. templatefile.tf).
+    # событий/с на процесс. Замер на стенде: 2 процесса на под дают ~110
+    # событий/с при трёх партициях и ~250–300 при шести. С 12 партициями и
+    # 12 подами это ~500–600 событий/с (см. templatefile.tf).
     concurrency: 2
     resources:
       requests:
-        cpu: 200m
-        memory: 512Mi
+        # 12 подов × 300m = 3.6 CPU requests: столько нужно зарезервировать,
+        # иначе HPA не сможет их запланировать на занятых узлах.
+        cpu: 300m
+        memory: 1Gi
       limits:
         cpu: 2
         memory: 2Gi
@@ -459,13 +473,17 @@ snuba:
         cpu: 500m
         memory: 1Gi
   consumer:
+    # Реплики управляются KEDA по лагу группы snuba-consumers
+    # (k8s/keda-snuba-consumers.yaml); здесь — стартовое значение.
+    replicas: 2
+    processes: 2
     resources:
       requests:
-        cpu: 200m
-        memory: 512Mi
+        cpu: 400m
+        memory: 1Gi
       limits:
-        cpu: 1000m
-        memory: 2Gi
+        cpu: 2
+        memory: 4Gi
   eapItemsConsumer:
     resources:
       requests:
@@ -588,13 +606,16 @@ snuba:
         memory: 1Gi
   transactionsConsumer:
     maxBatchSize: "3"
+    # Как и consumer, скейлится KEDA по лагу группы transactions_group.
+    replicas: 2
+    processes: 2
     resources:
       requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
+        cpu: 400m
         memory: 1Gi
+      limits:
+        cpu: 2
+        memory: 4Gi
 
 hooks:
   activeDeadlineSeconds: ${sentry_hooks_active_deadline_seconds}

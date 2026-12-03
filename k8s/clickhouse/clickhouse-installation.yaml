@@ -41,6 +41,15 @@ spec:
           containers:
             - name: clickhouse
               image: altinity/clickhouse-server:26.3.64.10001.altinitystable
+              # Без requests/limits под ClickHouse не имеет QoS и на нагрузке
+              # может выесть узел; при вытеснении теряется кэш запросов.
+              resources:
+                requests:
+                  cpu: "1"
+                  memory: 4Gi
+                limits:
+                  cpu: "2"
+                  memory: 8Gi
           # 1/1/1 по зонам: при отказе зоны остаются две реплики из трёх,
           # а не две в одной зоне рядом с одной живой. Ограничение жёсткое
           # (DoNotSchedule), как в стендах Redis/Valkey и PostgreSQL: мягкий

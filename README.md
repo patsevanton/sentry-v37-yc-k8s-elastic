@@ -24,7 +24,7 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 4 vCPU, 20 GiB RAM, autoscale 1–3 узла в A/D и 1–2 в E, диск узла `network-ssd` 65 GiB.
+- Node group в A, D и E — 8 vCPU, 32 GiB RAM, autoscale 1–2 узла в A/D и 1 узел в E (квота зоны), диск узла `network-ssd` 65 GiB. Узлы preemptible: стенд живёт часами, а не сутками.
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Тома Sentry (taskbroker) и Grafana тоже в `yc-network-ssd`: класс задан явно в `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`, иначе они уходят на дефолтный `yc-network-hdd` и встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — два хоста в A и D.
@@ -214,10 +214,11 @@ kubectl -n keda get pods
 kubectl get crd | grep "keda.sh"
 ```
 
-Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Применяется после установки Sentry (§6) и мониторинга (§3, §7.1):
+Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Для snuba-консьюмеров есть отдельный [k8s/keda-snuba-consumers.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-snuba-consumers.yaml) — скейлит группы `snuba-consumers` и `transactions_group` по лагу. Применяются после установки Sentry (§6) и мониторинга (§3, §7.1):
 
 ```bash
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
+kubectl apply -f k8s/keda-snuba-consumers.yaml
 kubectl -n sentry get scaledobject
 kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
 ```
@@ -416,10 +417,16 @@ helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 ```
 
-- **minReplicaCount:** 1, **maxReplicaCount:** 6
+- **minReplicaCount:** 1, **maxReplicaCount:** 12 (равно числу партиций `ingest-events`)
 - **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle (§7.1). Порог `5000`, activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
 - **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
+
+Snuba-консьюмеры (`snuba-consumers` и `transactions_group`) скейлятся по лагу отдельным манифестом — после scrub-задач они следующие в конвейере и упираются в ClickHouse:
+
+```bash
+kubectl apply -f k8s/keda-snuba-consumers.yaml
+```
 
 Проверка:
 
@@ -873,13 +880,15 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 `objects/event` в отчёте падает, потому что до nodestore они ещё не дошли.
 Смотрите сначала на Kafka lag, потом на бакет.
 
-Замеры на стенде (3 узла, события 16 КиБ, транзакций 10 %):
+Замеры на стенде (события 16 КиБ, транзакций 10 %; первые три строки — на
+узлах 4 vCPU / 20 GiB, последняя — целевой профиль):
 
 | Конфигурация | Устойчивая скорость | Что ломается |
 |---|---|---|
 | 3 партиции, 3 пода × 1 процесс | ~85 событий/с | лаг растёт уже на 100 событиях/с |
 | 3 партиции, 3 пода × 2 процесса | ~110 событий/с | при 150+ лаг растёт |
 | 6 партиций, 3 пода × 4 процесса | ~160 событий/с | дальше упирается буфер relay в Redis |
+| 12 партиций, 12 подов × 2 процесса, узлы 8 vCPU / 32 GiB | ~500–600 событий/с (расчёт) | если упрётся — внешний Redis и шардирование ClickHouse |
 
 Прогон 300 событий/с на дефолтной конфигурации (900 с, 4 шарда) дал:
 
@@ -898,15 +907,47 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - Партиции — жёсткий потолок: KEDA не поднимет больше подов, чем партиций,
   лишние только перезапускают группу (liveness падает на ребалансе).
   `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` должен совпадать
-  с `numPartitions` в `templatefile.tf` (сейчас 6).
+  с `numPartitions` в `templatefile.tf` (сейчас 12).
 - `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
   в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
   на 500m консьюмер не успевает и падает по liveness.
 - Redis — реальный предел стенда: буфер растёт, пока relay не отдаёт события
-  в Kafka быстрее, чем их приносит SDK. Для 300 событий/с нужно либо больше
-  узлов, либо внешний Redis с запасом памяти. `maxmemory` с политикой
-  `allkeys-lru` в `values_sentry.yaml.tpl` не даёт Redis уйти в OOMKilled,
-  но при переполнении события из буфера теряются.
+  в Kafka быстрее, чем их приносит SDK. `maxmemory 8gb` с политикой
+  `allkeys-lru` в `values_sentry.yaml.tpl` не даёт Redis уйти в OOMKilled, но
+  при переполнении события из буфера теряются. Персистентность (AOF)
+  выключена: она давала лишние IOPS и fork на rewrite, а после рестарта
+  теряется только неотданный буфер — принятые события уже в Kafka.
+
+#### 12.2. Профиль под высокие нагрузки
+
+Что изменено относительно «лабораторного» профиля:
+
+| Узел | Было | Стало |
+|---|---|---|
+| Node group | 4 vCPU / 20 GiB, 1–3 узла | 8 vCPU / 32 GiB, 1–2 узла в A/D и 1 в E (квота зоны) |
+| Kafka | 6 партиций, брокер 1 CPU / 2 GiB | 12 партиций, брокер 1 CPU / 2 GiB (лимит 3 / 8 GiB) |
+| ingest-consumer | 2 процесса, лимит 2 CPU | 12 подов × 2 процесса, 300m / 2 CPU |
+| relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 6 |
+| taskWorker | 1 реплика | 1–4 реплики по CPU (HPA чарта) |
+| snuba consumers | 1 реплика × 1 процесс | 1–6 реплик по лагу (KEDA) × 2 процесса |
+| Redis | 3 GiB, AOF | 8 GiB, без AOF, лимит 10 GiB |
+| ClickHouse | без resources | requests 1 CPU / 4 GiB, limits 2 / 8 GiB |
+
+Автоскейлинг распределён по типу нагрузки:
+
+- **Kafka lag (KEDA):** `ingest-consumer-events` (топик `ingest-events`) и
+  snuba-консьюмеры (`snuba-consumers`, `transactions_group`).
+- **CPU (HPA):** relay, web и taskWorker. Taskworker берёт задачи из
+  taskbroker по gRPC, а не из Kafka, поэтому лаг Kafka для него не метрика.
+
+Куда расти дальше, если 500–600 событий/с мало:
+
+- внешний Managed Valkey вместо Redis в кластере (один master — потолок по
+  CPU и памяти, реплика помогает только на чтение);
+- ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две
+  реплики лишь дублируют запись;
+- отдельный пул непрерывных (не preemptible) узлов под Kafka, ClickHouse и
+  Redis: перезапуск брокера по preemption даёт выборы лидера и всплеск лага.
 
 Ограничения:
 
