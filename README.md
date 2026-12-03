@@ -26,6 +26,7 @@
 
 - Node group в A, D и E — 4 vCPU, 20 GiB RAM, autoscale 1–3 узла в A/D и 1–2 в E, диск узла `network-ssd` 65 GiB.
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
+- Тома Sentry (taskbroker) и Grafana тоже в `yc-network-ssd`: класс задан явно в `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`, иначе они уходят на дефолтный `yc-network-hdd` и встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
 - Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).

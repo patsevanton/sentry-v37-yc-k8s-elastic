@@ -216,6 +216,12 @@ sentry:
         cpu: 1000m
         memory: 2Gi
   taskBroker:
+    # Состояние брокера (SQLite) лежит на PVC. Класс задан явно: дефолтный
+    # в YC — yc-network-hdd, и при исчерпании квоты на HDD в зоне поды
+    # брокера висят в Pending с ProvisioningFailed. Остальные тома стенда
+    # (ClickHouse, Keeper, Kafka) тоже SSD.
+    persistence:
+      storageClass: yc-network-ssd
     resources:
       requests:
         cpu: 100m
