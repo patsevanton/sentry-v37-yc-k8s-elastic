@@ -151,7 +151,9 @@
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
   `topologySpreadConstraints` (`DoNotSchedule`), см. §11 README и
   `scripts/test-zone-failure.sh`.
-- Узлы в A, D и E — 4 vCPU, 20 GiB RAM, диск `network-ssd` 65 GiB;
+- Узлы в A, D и E — 8 vCPU, 32 GiB RAM, диск `network-ssd` 65 GiB; autoscale
+  1–2 узла в A/D и 1 узел в E (квота зоны — 8 vCPU). Узлы preemptible:
+  стенд живёт часами, а не сутками;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
 - Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
   (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено

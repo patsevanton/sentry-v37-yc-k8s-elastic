@@ -82,11 +82,13 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 500m
-      memory: 1Gi
+      cpu: "1"
+      memory: 2Gi
     limits:
-      cpu: "2"
-      memory: 4Gi
+      # Брокер с RF=3 и acks=all пишет каждое событие трижды, поэтому CPU
+      # уходит на репликацию: на 2 CPU брокер упирался раньше консьюмеров.
+      cpu: "3"
+      memory: 8Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka

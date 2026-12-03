@@ -43,10 +43,14 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
+  # 8 vCPU / 32 GiB на узел: при 4 vCPU / 20 GiB requests на узлах упирались
+  # в 91–98 %, и поды HPA (relay, консьюмеры, snuba) висели в Pending.
+  # Узлы preemptible: стенд живёт часами, а не сутками, и перезапуск
+  # допустим; для постоянной нагрузки это надо менять.
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 3
+      max     = 2
       initial = 1
     }
   }
@@ -66,8 +70,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
     }
 
     resources {
-      memory = 20
-      cores  = 4
+      memory = 32
+      cores  = 8
     }
 
     boot_disk {
@@ -90,7 +94,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 3
+      max     = 2
       initial = 1
     }
   }
@@ -110,8 +114,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
     }
 
     resources {
-      memory = 20
-      cores  = 4
+      memory = 32
+      cores  = 8
     }
 
     boot_disk {
@@ -132,11 +136,12 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   version     = "1.35"
 
   # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
-  # Максимум 2 узла в E: квота зоны — 8 vCPU.
+  # Квота зоны — 8 vCPU, поэтому при 8 vCPU на узел здесь максимум один
+  # узел: масштабирование идёт за счёт A и D.
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 2
+      max     = 1
       initial = 1
     }
   }
@@ -156,8 +161,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
     }
 
     resources {
-      memory = 20
-      cores  = 4
+      memory = 32
+      cores  = 8
     }
 
     boot_disk {

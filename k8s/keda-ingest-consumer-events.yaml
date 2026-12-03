@@ -20,10 +20,10 @@ spec:
   minReplicaCount: 1
   # Больше партиций, чем в топике ingest-events, поды не дают: лишние члены
   # группы только перебалансируют её и роняют консьюмеры по liveness.
-  # Держите maxReplicaCount равным numPartitions из templatefile.tf (6);
+  # Держите maxReplicaCount равным numPartitions из templatefile.tf (12);
   # пропускную способность считайте по процессам: пул × concurrency
   # (sentry.ingestConsumerEvents.concurrency) × ~20–28 событий/с.
-  maxReplicaCount: 6
+  maxReplicaCount: 12
   # pollingInterval и cooldownPeriod не заданы намеренно: KEDA 2.21 применяет
   # их только при minReplicaCount: 0 (scale-to-zero), а с minReplicaCount: 1
   # они инертны и печатают предупреждение при kubectl apply.
