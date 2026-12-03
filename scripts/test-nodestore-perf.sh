@@ -7,9 +7,11 @@
 #   2. снимает Kafka lag группы `ingest-consumer`, поды и их рестарты;
 #   3. запускает Job s3bench: PUT (и GET) объектов того же размера и с той же
 #      раскладкой ключей, что у плагина sentry-nodestore-s3;
-#   4. запускает Job loadgen: события через Sentry SDK с заданным RPS, считает
-#      принятые события и разницу числа объектов в бакете до/после;
-#   5. пишет report.md и сырые логи в artifacts/nodestore-perf-<время>/.
+#   4. запускает Job'ы loadgen (один или несколько шардов): события и
+#      транзакции через Sentry SDK с заданным RPS, считает принятые события,
+#      латентность и разницу числа объектов в бакете до/после;
+#   5. сводит отчёты шардов в один loadgen.json;
+#   6. пишет report.md и сырые логи в artifacts/nodestore-perf-<время>/.
 #
 # Тест не меняет конфигурацию Sentry. События идут в проект demo-python (или
 # DSN из --dsn) и остаются в бакете до истечения lifecycle.
@@ -20,6 +22,9 @@
 # Использование:
 #   ./scripts/test-nodestore-perf.sh --yes
 #   ./scripts/test-nodestore-perf.sh --rps 50 --duration 600 --yes
+#   ./scripts/test-nodestore-perf.sh --rps 300 --duration 900 --shards 4 \
+#     --workers 8 --ramp 120 --transaction-ratio 0.1 \
+#     --s3-objects 5000 --s3-concurrency 32 --yes
 #   ./scripts/test-nodestore-perf.sh --skip-s3bench --no-bucket-stat --yes
 #
 # Переменные:
@@ -38,6 +43,9 @@ WARMUP=30
 SETTLE=60
 WORKERS=4
 EVENT_BYTES=12000
+SHARDS=1
+RAMP=0
+TRANSACTION_RATIO=0
 S3_OBJECTS=1000
 S3_CONCURRENCY=16
 RUN_S3BENCH=true
@@ -72,6 +80,9 @@ while [[ $# -gt 0 ]]; do
     --settle) SETTLE="${2:-}"; shift 2 ;;
     --workers) WORKERS="${2:-}"; shift 2 ;;
     --event-bytes) EVENT_BYTES="${2:-}"; shift 2 ;;
+    --shards) SHARDS="${2:-}"; shift 2 ;;
+    --ramp) RAMP="${2:-}"; shift 2 ;;
+    --transaction-ratio) TRANSACTION_RATIO="${2:-}"; shift 2 ;;
     --s3-objects) S3_OBJECTS="${2:-}"; shift 2 ;;
     --s3-concurrency) S3_CONCURRENCY="${2:-}"; shift 2 ;;
     --dsn) DSN="${2:-}"; shift 2 ;;
@@ -94,6 +105,11 @@ need base64
 [[ "$DURATION" =~ ^[0-9]+$ ]] || die "--duration должен быть целым числом"
 [[ "$WARMUP" =~ ^[0-9]+$ ]] || die "--warmup должен быть целым числом"
 [[ "$SETTLE" =~ ^[0-9]+$ ]] || die "--settle должен быть целым числом"
+[[ "$SHARDS" =~ ^[0-9]+$ ]] && (( SHARDS >= 1 && SHARDS <= 32 )) \
+  || die "--shards должен быть целым числом от 1 до 32"
+[[ "$RAMP" =~ ^[0-9]+$ ]] || die "--ramp должен быть целым числом секунд"
+[[ "$TRANSACTION_RATIO" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] \
+  || die "--transaction-ratio должен быть числом от 0 до 1"
 
 kubectl cluster-info >/dev/null 2>&1 \
   || die "kubectl не видит кластер (проверьте KUBECONFIG и доступность мастера)"
@@ -131,7 +147,7 @@ fi
 [[ -n "$DSN" ]] || die "нет DSN: задайте --dsn или разверните демо-клиенты (./scripts/deploy-demo.sh)"
 
 if [[ "$ASSUME_YES" != true ]]; then
-  echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${WORKERS} потоков, ${EVENT_BYTES} байт на событие)."
+  echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${SHARDS} шард(ов) по ${WORKERS} потоков, ${EVENT_BYTES} байт на событие)."
   echo "Бакет: ${bucket}. События попадут в Sentry и останутся до lifecycle."
   read -r -p "Продолжить? [y/N] " answer
   [[ "$answer" =~ ^[Yy]$ ]] || exit 1
@@ -151,6 +167,9 @@ kubectl config view --minify >"${RUN_DIR}/raw/kube-context.txt" 2>&1 || true
   echo "settle=${SETTLE}"
   echo "workers=${WORKERS}"
   echo "event_bytes=${EVENT_BYTES}"
+  echo "shards=${SHARDS}"
+  echo "ramp=${RAMP}"
+  echo "transaction_ratio=${TRANSACTION_RATIO}"
   echo "bucket=${bucket}"
   echo "s3bench=${RUN_S3BENCH}"
   echo "stat_bucket=${STAT_BUCKET}"
@@ -227,32 +246,78 @@ if [[ "$RUN_S3BENCH" == true ]]; then
   s3_report="$(report_json "${RUN_DIR}/raw/s3bench.log" || true)"
 fi
 
-log "нагрузка: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с"
-job="nodestore-perf-loadgen-${TIMESTAMP,,}"
-active_deadline=$((WARMUP + SETTLE + DURATION + 600))
-sed \
-  -e "s|__JOB_NAME__|${job}|g" \
-  -e "s|__ACTIVE_DEADLINE__|${active_deadline}|g" \
-  -e "s|__RPS__|${RPS}|g" \
-  -e "s|__DURATION__|${DURATION}|g" \
-  -e "s|__WARMUP__|${WARMUP}|g" \
-  -e "s|__SETTLE__|${SETTLE}|g" \
-  -e "s|__WORKERS__|${WORKERS}|g" \
-  -e "s|__EVENT_BYTES__|${EVENT_BYTES}|g" \
-  -e "s|__STAT_BUCKET__|${STAT_BUCKET}|g" \
-  k8s/nodestore-perf/loadgen-job.yaml | kubectl apply -f - >/dev/null
+log "нагрузка: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с, ramp ${RAMP} с, ${SHARDS} шард(ов)"
+load_jobs=()
+active_deadline=$((WARMUP + RAMP + SETTLE + DURATION + 600))
+for ((shard = 0; shard < SHARDS; shard++)); do
+  job="nodestore-perf-loadgen-${TIMESTAMP,,}-s${shard}"
+  shard_stat_bucket="$STAT_BUCKET"
+  if [[ "$SHARDS" -gt 1 && "$shard" -ne 0 ]]; then
+    shard_stat_bucket=false
+  fi
+  sed \
+    -e "s|__JOB_NAME__|${job}|g" \
+    -e "s|__ACTIVE_DEADLINE__|${active_deadline}|g" \
+    -e "s|__RPS__|${RPS}|g" \
+    -e "s|__DURATION__|${DURATION}|g" \
+    -e "s|__WARMUP__|${WARMUP}|g" \
+    -e "s|__SETTLE__|${SETTLE}|g" \
+    -e "s|__WORKERS__|${WORKERS}|g" \
+    -e "s|__EVENT_BYTES__|${EVENT_BYTES}|g" \
+    -e "s|__SHARD_COUNT__|${SHARDS}|g" \
+    -e "s|__SHARD_INDEX__|${shard}|g" \
+    -e "s|__RAMP__|${RAMP}|g" \
+    -e "s|__TRANSACTION_RATIO__|${TRANSACTION_RATIO}|g" \
+    -e "s|__STAT_BUCKET__|${shard_stat_bucket}|g" \
+    k8s/nodestore-perf/loadgen-job.yaml | kubectl apply -f - >/dev/null
+  load_jobs+=("$job")
+done
 
-wait_job "$job" "$((active_deadline + 120))"
-kubectl -n "$NAMESPACE" logs "job/${job}" >"${RUN_DIR}/raw/loadgen.log" 2>&1 || true
-load_report="$(report_json "${RUN_DIR}/raw/loadgen.log" || true)"
-[[ -n "$load_report" ]] || die "в логах loadgen нет REPORT_JSON; см. ${RUN_DIR}/raw/loadgen.log"
+for job in "${load_jobs[@]}"; do
+  wait_job "$job" "$((active_deadline + 120))"
+  kubectl -n "$NAMESPACE" logs "job/${job}" >"${RUN_DIR}/raw/${job}.log" 2>&1 || true
+  report="$(report_json "${RUN_DIR}/raw/${job}.log" || true)"
+  [[ -n "$report" ]] || die "в логах ${job} нет REPORT_JSON; см. ${RUN_DIR}/raw/${job}.log"
+  jq . <<<"$report" >"${RUN_DIR}/shard-${job##*-s}.json"
+done
+
+load_report="$(jq -s '{
+  rps_target: (map(.rps_per_shard) | add),
+  shards: length,
+  shard_rps: .[0].rps_per_shard,
+  duration_seconds: .[0].duration_seconds,
+  warmup_seconds: .[0].warmup_seconds,
+  ramp_seconds: .[0].ramp_seconds,
+  settle_seconds: .[0].settle_seconds,
+  workers_per_shard: .[0].workers,
+  transaction_ratio: .[0].transaction_ratio,
+  event_bytes: .[0].event_bytes,
+  elapsed_seconds: (map(.elapsed_seconds) | max),
+  submitted: (map(.submitted) | add),
+  submitted_transactions: (map(.submitted_transactions) | add),
+  rate_limited: (map(.rate_limited) | add),
+  errors: (map(.errors) | add),
+  actual_rps: ((map(.submitted) | add) / ((map(.elapsed_seconds) | max) | if . == 0 then 1 else . end)),
+  capture_latency_ms: {
+    p50: (map(.capture_latency_ms.p50) | max),
+    p95: (map(.capture_latency_ms.p95) | max),
+    p99: (map(.capture_latency_ms.p99) | max),
+    p99_9: (map(.capture_latency_ms.p99_9) | max),
+    max: (map(.capture_latency_ms.max) | max)
+  },
+  bucket_before: (map(select(.bucket_before.objects != null)) | .[0].bucket_before // null),
+  bucket_after: (map(select(.bucket_after.objects != null)) | .[0].bucket_after // null),
+  bucket_delta: (map(select(.bucket_delta != null)) | .[0].bucket_delta // null)
+} | if .bucket_delta != null and .submitted > 0 then
+      .objects_per_event = (.bucket_delta.objects / .submitted)
+    else . end' "${RUN_DIR}"/shard-*.json)"
+jq . <<<"$load_report" >"${RUN_DIR}/loadgen.json"
 
 log "снимаю состояние после теста"
 lag_after="$(lag || echo 'n/a')"
 kubectl -n "$NAMESPACE" get pods -o wide >"${RUN_DIR}/raw/pods-after.txt"
 echo "$lag_after" >"${RUN_DIR}/raw/kafka-lag-after.txt"
 
-jq . <<<"$load_report" >"${RUN_DIR}/loadgen.json"
 if [[ -n "$s3_report" ]]; then
   jq . <<<"$s3_report" >"${RUN_DIR}/s3bench.json"
 fi
@@ -285,21 +350,29 @@ if [[ "$objects_per_event" != "n/a" ]] && awk -v v="$objects_per_event" 'BEGIN {
   warnings+=("Объектов на событие ${objects_per_event} — вне ожидаемого диапазона 1–10; проверьте, что бакет не общий с другими тестами.")
 fi
 
+p99="$(jq -r '.capture_latency_ms.p99' <<<"$load_report")"
+if awk -v v="$p99" 'BEGIN { exit !(v > 5000) }'; then
+  warnings+=("p99 capture_event ${p99} мс — SDK больше 5 с ждёт ответа ingest; проверьте relay и Kafka.")
+fi
+
 {
   echo "# Нагрузочный тест nodestore"
   echo
   echo "- Дата: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   echo "- Namespace: \`${NAMESPACE}\`, бакет: \`${bucket}\`"
-  echo "- Цель: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с, ${EVENT_BYTES} байт/событие"
+  echo "- Цель: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с, ramp ${RAMP} с, ${EVENT_BYTES} байт/событие"
+  echo "- Генераторы: ${SHARDS} шард(ов) по ${WORKERS} потоков, транзакций в потоке: ${TRANSACTION_RATIO}"
   echo
   echo "## События через Sentry"
   echo
   echo "| Показатель | Значение |"
   echo "|---|---|"
   echo "| Принято клиентом | ${accepted} из ${expected} |"
+  echo "| Из них транзакций | $(jq -r '.submitted_transactions' <<<"$load_report") |"
   echo "| Фактический темп | ${actual_rps}/с |"
   echo "| Rate limited (429) | ${limited} |"
   echo "| Ошибки отправки | ${client_errors} |"
+  echo "| Latency capture p50 / p99 / p99.9, мс | $(jq -r '.capture_latency_ms | "\(.p50) / \(.p99) / \(.p99_9)"' <<<"$load_report") |"
   echo "| Прирост объектов в бакете | ${delta_objects} |"
   echo "| Прирост байт в бакете | ${delta_bytes} |"
   echo "| Объектов на событие | ${objects_per_event} |"
@@ -334,7 +407,9 @@ log "готово: ${RUN_DIR}/report.md"
 sed -n '1,40p' "${RUN_DIR}/report.md"
 
 if [[ "$KEEP" != true ]]; then
-  kubectl -n "$NAMESPACE" delete job "$job" --ignore-not-found >/dev/null 2>&1 || true
+  for load_job in "${load_jobs[@]}"; do
+    kubectl -n "$NAMESPACE" delete job "$load_job" --ignore-not-found >/dev/null 2>&1 || true
+  done
   if [[ -n "${s3job:-}" ]]; then
     kubectl -n "$NAMESPACE" delete job "$s3job" --ignore-not-found >/dev/null 2>&1 || true
   fi

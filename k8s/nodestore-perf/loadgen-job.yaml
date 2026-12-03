@@ -47,6 +47,14 @@ spec:
               value: "__WORKERS__"
             - name: EVENT_BYTES
               value: "__EVENT_BYTES__"
+            - name: SHARD_COUNT
+              value: "__SHARD_COUNT__"
+            - name: SHARD_INDEX
+              value: "__SHARD_INDEX__"
+            - name: RAMP_SECONDS
+              value: "__RAMP__"
+            - name: TRANSACTION_RATIO
+              value: "__TRANSACTION_RATIO__"
             - name: STAT_BUCKET
               value: "__STAT_BUCKET__"
           resources:

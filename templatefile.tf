@@ -41,7 +41,13 @@ locals {
     provisioning = {
       enabled           = var.external_kafka_provisioning_enabled
       replicationFactor = 3
-      numPartitions     = 3
+      # Партиции — потолок параллелизма консьюмеров: KEDA не поднимет больше
+      # подов, чем партиций, лишние только перебалансируют группу. Замер на
+      # стенде (3 узла, 16 КиБ события): один процесс консьюмера обрабатывает
+      # ~20–28 событий/с, то есть 6 партиций × 2 процесса/под ≈ 250–300
+      # событий/с. Меняя число партиций, правьте maxReplicaCount в
+      # k8s/keda-ingest-consumer-events.yaml.
+      numPartitions = 6
     }
   }
 
