@@ -69,6 +69,21 @@ cache:
 
 redis:
   enabled: ${redis_enabled}
+  # Redis — буфер событий Sentry. Без maxmemory набор растёт вместе с потоком:
+  # на нагрузочном тесте 300 событий/с AOF перевалил за 2 ГБ и под уходил в
+  # OOMKilled, роняя ingest (консьюмеры получали `connection refused`).
+  # allkeys-lru вместо noeviction: при переполнении Redis вытесняет старые
+  # ключи буфера и продолжает принимать записи. С noeviction буфер упирается
+  # в maxmemory и relay перестаёт отдавать события в Kafka — конвейер встаёт
+  # целиком, что хуже потери части буфера. Строки про AOF ниже — дефолт
+  # сабчарта redis, их нельзя терять при переопределении commonConfiguration.
+  commonConfiguration: |-
+    # Enable AOF https://redis.io/topics/persistence#append-only-file
+    appendonly yes
+    # Disable RDB persistence, AOF persistence already enabled.
+    save ""
+    maxmemory 3gb
+    maxmemory-policy allkeys-lru
   master:
     resources:
       requests:
@@ -78,7 +93,7 @@ redis:
         # Redis — буфер событий Sentry. Если Kafka недоступна, буфер растёт,
         # и при лимите 1Gi под ловил OOMKilled (AOF доходил до ~1 ГБ).
         cpu: 1000m
-        memory: 2Gi
+        memory: 4Gi
   replica:
     resources:
       requests:
@@ -86,7 +101,7 @@ redis:
         memory: 128Mi
       limits:
         cpu: 1000m
-        memory: 2Gi
+        memory: 4Gi
 %{ if external_redis_enabled ~}
 externalRedis:
   host: "${external_redis.host}"
@@ -269,13 +284,18 @@ sentry:
         cpu: 500m
         memory: 1Gi
   ingestConsumerEvents:
+    # --processes для arroyo-консьюмера: без него под обрабатывает ~20–28
+    # событий/с на процесс, то есть 3 партиции × 1 процесс не держат даже
+    # 100 событий/с. Замер на стенде: 2 процесса на под дают ~110 событий/с
+    # при трёх партициях и ~250–300 при шести (см. templatefile.tf).
+    concurrency: 2
     resources:
       requests:
-        cpu: 100m
-        memory: 256Mi
+        cpu: 200m
+        memory: 512Mi
       limits:
-        cpu: 500m
-        memory: 1Gi
+        cpu: 2
+        memory: 2Gi
   ingestConsumerTransactions:
     resources:
       requests:

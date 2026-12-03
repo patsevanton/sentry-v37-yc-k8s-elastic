@@ -834,7 +834,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 ### 12. Нагрузочный тест S3 nodestore
 
-Скрипт `scripts/test-nodestore-perf.sh` проверяет, что S3 выдерживает профиль записи Sentry, и показывает, сколько объектов на событие реально пишет nodestore. Он не меняет конфигурацию Sentry: только применяет ConfigMap/Secret и два Job'а в namespace `sentry`.
+Скрипт `scripts/test-nodestore-perf.sh` проверяет, что S3 выдерживает профиль записи Sentry, и показывает, сколько объектов на событие реально пишет nodestore. Он не меняет конфигурацию Sentry: только применяет ConfigMap/Secret и Job'ы в namespace `sentry`. Нагрузку можно разложить на несколько шардов (`--shards`), включить плавный выход на целевую интенсивность (`--ramp`) и подмешать транзакции (`--transaction-ratio`), чтобы проверить не только ошибки, но и запись в ClickHouse.
 
 ```bash
 # 20 событий/с, 5 минут, с прямым замером S3
@@ -843,6 +843,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 # 50 событий/с, 10 минут, без S3-бенчмарка и без подсчёта бакета
 ./scripts/test-nodestore-perf.sh --rps 50 --duration 600 \
   --skip-s3bench --no-bucket-stat --yes
+
+# Большой профиль: 300 событий/с четырьмя шардами, 15 минут,
+# 10 % транзакций, ramp 2 минуты, 5000 объектов в прямом замере S3
+./scripts/test-nodestore-perf.sh --rps 300 --duration 900 --shards 4 \
+  --workers 8 --ramp 120 --transaction-ratio 0.1 \
+  --s3-objects 5000 --s3-concurrency 32 --yes
 ```
 
 Перед запуском скрипт проверяет, что в `sentry.conf.py` действительно `SENTRY_NODESTORE = "sentry_nodestore_s3...`", что есть ключи `NODESTORE_S3_*` и DSN (по умолчанию — Secret `demo-python/sentry-dsn-python`, создаётся `./scripts/deploy-demo.sh`). Если Sentry ещё на старом бэкенде, скрипт останавливается с подсказкой.
@@ -852,13 +858,55 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 | Job | Что делает |
 |---|---|
 | `nodestore-perf-s3bench-*` | PUT и GET объектов того же размера и с той же раскладкой ключей, что у плагина (`nodestore/xx/xxxx/...`), с zstd. Даёт латентность Object Storage без Sentry |
-| `nodestore-perf-loadgen-*` | События через Sentry SDK с заданным RPS и размером; считает принятые, rate-limited, ошибки, латентность `capture_event`, прирост объектов и байт в бакете |
+| `nodestore-perf-loadgen-*-s<N>` | По одному на шард: события и транзакции через Sentry SDK с заданным RPS; считает принятые, rate-limited, ошибки, латентность `capture_event` (p50/p95/p99/p99.9), прирост объектов и байт в бакете |
 
-Отчёт — `artifacts/nodestore-perf-<UTC>/report.md` плюс `loadgen.json`, `s3bench.json` и сырые логи в `raw/`. В отчёте: фактический темп, objects/event, Kafka lag группы `ingest-consumer` до и после. Положительный результат — события приняты без 429, объектов на событие около 1–10 (точное значение зависит от типа событий), лаг не растёт.
+Отчёт — `artifacts/nodestore-perf-<UTC>/report.md` плюс `loadgen.json` (сводка по всем шардам), `shard-*.json`, `s3bench.json` и сырые логи в `raw/`. В отчёте: фактический темп, objects/event, Kafka lag группы `ingest-consumer` до и после. Положительный результат — события приняты без 429, объектов на событие около 1–10 (точное значение зависит от типа событий), лаг не растёт, p99 `capture_event` в пределах секунд.
 
-Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--s3-objects`, `--s3-concurrency`, `--dsn`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
+Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--shards`, `--ramp`, `--transaction-ratio`, `--s3-objects`, `--s3-concurrency`, `--dsn`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
 
 `--settle` (по умолчанию 60 с) — пауза после отправки перед подсчётом бакета и снятием Kafka lag: консьюмерам нужно время, чтобы дописать хвост событий в nodestore.
+
+#### 12.1. Пропускная способность конвейера
+
+Тест упирается не в S3, а в конвейер relay → Kafka → ingest-consumer. Пока
+консьюмер не успевает, события копятся в топике `ingest-events`, а
+`objects/event` в отчёте падает, потому что до nodestore они ещё не дошли.
+Смотрите сначала на Kafka lag, потом на бакет.
+
+Замеры на стенде (3 узла, события 16 КиБ, транзакций 10 %):
+
+| Конфигурация | Устойчивая скорость | Что ломается |
+|---|---|---|
+| 3 партиции, 3 пода × 1 процесс | ~85 событий/с | лаг растёт уже на 100 событиях/с |
+| 3 партиции, 3 пода × 2 процесса | ~110 событий/с | при 150+ лаг растёт |
+| 6 партиций, 3 пода × 4 процесса | ~160 событий/с | дальше упирается буфер relay в Redis |
+
+Прогон 300 событий/с на дефолтной конфигурации (900 с, 4 шарда) дал:
+
+- 264 события/с принято SDK, 0 ошибок и 0 ответов 429, p99 `capture_event`
+  8 мс — ограничение было на стороне генератора, не relay;
+- лаг `ingest-consumer` вырос с 0 до 114 524, objects/event 0.07 — события
+  ещё лежали в Kafka;
+- Redis (буфер событий) упёрся в лимит 2Gi и ушёл в `OOMKilled`, после чего
+  консьюмеры падали на `connection refused`, а relay — на выборке
+  project configs.
+
+Отсюда правила:
+
+- Один процесс консьюмера обрабатывает ~20–28 событий/с (упирается в CPU и
+  S3-запись на событие), поэтому ёмкость ≈ `партиции × процессы/под × 25`.
+- Партиции — жёсткий потолок: KEDA не поднимет больше подов, чем партиций,
+  лишние только перезапускают группу (liveness падает на ребалансе).
+  `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` должен совпадать
+  с `numPartitions` в `templatefile.tf` (сейчас 6).
+- `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
+  в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
+  на 500m консьюмер не успевает и падает по liveness.
+- Redis — реальный предел стенда: буфер растёт, пока relay не отдаёт события
+  в Kafka быстрее, чем их приносит SDK. Для 300 событий/с нужно либо больше
+  узлов, либо внешний Redis с запасом памяти. `maxmemory` с политикой
+  `allkeys-lru` в `values_sentry.yaml.tpl` не даёт Redis уйти в OOMKilled,
+  но при переполнении события из буфера теряются.
 
 Ограничения:
 
