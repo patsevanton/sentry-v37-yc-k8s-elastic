@@ -198,7 +198,7 @@ provider "helm" {
 resource "helm_release" "traefik" {
   name             = "traefik"
   chart            = "oci://ghcr.io/traefik/helm/traefik"
-  version          = "41.4.0"
+  version          = "43.0.1"
   namespace        = "traefik"
   create_namespace = true
 
