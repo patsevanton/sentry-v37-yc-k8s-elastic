@@ -70,8 +70,6 @@ ClickHouse для Sentry/Snuba развёрнут в Kubernetes через [Alti
 
 Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/clickhouse-operator-values.yaml) (operator смотрит только namespace `clickhouse`).
 
-
-# Обновить до https://github.com/Altinity/clickhouse-operator/releases/tag/release-0.27.4
 ```bash
 helm repo add clickhouse-operator https://helm.altinity.com
 helm repo update
