@@ -57,12 +57,6 @@ variable "managed_redis_name" {
   default     = "sentry-redis-managed"
 }
 
-variable "managed_redis_user" {
-  description = "Managed Redis username for Sentry"
-  type        = string
-  default     = "sentry"
-}
-
 variable "managed_redis_password" {
   description = "Managed Redis password for Sentry (if empty, Terraform generates random)"
   type        = string

@@ -78,22 +78,15 @@ locals {
     sentry_cleanup_days = var.sentry_cleanup_days
 
     postgresql_enabled = false
-    redis_enabled      = true
 
-    external_redis_enabled = false
-    # external_redis = {
-    #   host     = local.managed_redis_host
-    #   port     = 6379
-    #   username = var.managed_redis_user
-    #   password = local.managed_redis_password_effective
-    #   ssl      = false
-    # }
+    # Redis — внешний Yandex Managed Valkey (redis-managed.tf). Сабчарт Redis
+    # в namespace sentry больше не ставится.
+    redis_enabled          = false
+    external_redis_enabled = true
     external_redis = {
-      host     = ""
-      port     = 6379
-      username = ""
-      password = ""
-      ssl      = false
+      host = local.managed_redis_host
+      port = 6379
+      ssl  = false
     }
 
     external_postgresql_enabled = true
@@ -117,10 +110,10 @@ locals {
     password    = local.managed_pg_user_password_effective
   })
 
-  # managed_redis_credentials_config = templatefile("${path.module}/k8s/managed-redis-credentials.yaml.tpl", {
-  #   secret_name = "managed-redis-credentials"
-  #   password    = local.managed_redis_password_effective
-  # })
+  managed_redis_credentials_config = templatefile("${path.module}/k8s/managed-redis-credentials.yaml.tpl", {
+    secret_name = "managed-redis-credentials"
+    password    = local.managed_redis_password_effective
+  })
 }
 
 resource "local_file" "write_managed_pg_credentials" {
@@ -129,9 +122,9 @@ resource "local_file" "write_managed_pg_credentials" {
   file_permission = "0600"
 }
 
-# resource "local_file" "write_managed_redis_credentials" {
-#   content         = local.managed_redis_credentials_config
-#   filename        = "${path.module}/k8s/managed-redis-credentials.yaml"
-#   file_permission = "0600"
-# }
+resource "local_file" "write_managed_redis_credentials" {
+  content         = local.managed_redis_credentials_config
+  filename        = "${path.module}/k8s/managed-redis-credentials.yaml"
+  file_permission = "0600"
+}
 

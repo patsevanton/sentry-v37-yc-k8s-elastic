@@ -1,54 +1,87 @@
-# resource "random_password" "managed_redis_password" {
-#   length  = 24
-#   special = false
-# }
+resource "random_password" "managed_redis_password" {
+  length  = 24
+  special = false
+}
 
-# resource "yandex_mdb_redis_cluster" "managed" {
-#   folder_id   = local.folder_id
-#   name        = var.managed_redis_name
-#   description = "Managed Redis for Sentry"
-#   environment = "PRODUCTION"
-#   network_id  = local.network_id
+resource "yandex_mdb_redis_cluster" "managed" {
+  folder_id   = local.folder_id
+  name        = var.managed_redis_name
+  description = "Managed Redis for Sentry"
+  environment = "PRODUCTION"
+  network_id  = local.network_id
 
-#   config {
-#     version  = "9.1-valkey"
-#     password = local.managed_redis_password_effective
+  # Чарт Sentry подключается к Redis без TLS (externalRedis.ssl: false),
+  # поэтому кластер слушает обычный порт 6379.
+  tls_enabled = false
 
-#     backup_window_start {
-#       hours   = 3
-#       minutes = 0
-#     }
-#   }
+  config {
+    version  = "9.1-valkey"
+    password = local.managed_redis_password_effective
 
-#   resources {
-#     resource_preset_id = "hm3-c2-m8"
-#     disk_type_id       = "network-ssd"
-#     disk_size          = 16
-#   }
+    # Redis держит кэш project config и буфер событий перед Kafka. При
+    # переполнении вытесняем старые ключи, а не отказываем в записи: принятые
+    # события уже лежат в Kafka, теряется только неотданный буфер.
+    maxmemory_policy = "allkeys-lru"
 
-#   dynamic "host" {
-#     for_each = toset(local.managed_redis_zones)
-#     content {
-#       zone      = host.value
-#       subnet_id = local.managed_redis_zone_subnet_ids[host.value]
-#     }
-#   }
+    backup_window_start {
+      hours   = 3
+      minutes = 0
+    }
+  }
 
-#   deletion_protection = false
-# }
+  # Персистентность не нужна. В Redis только кэш и буфер, данные Sentry — в
+  # PostgreSQL, ClickHouse и S3, а после рестарта теряется лишь то, что не
+  # успело уехать в Kafka. Без AOF меньше нагрузка на диски.
+  persistence_mode = "OFF"
 
-# locals {
-#   managed_redis_password_effective = var.managed_redis_password != "" ? var.managed_redis_password : random_password.managed_redis_password.result
+  resources {
+    resource_preset_id = "hm3-c2-m8"
+    disk_type_id       = "network-ssd"
+    disk_size          = 16
+  }
 
-#   managed_redis_zones = [
-#     local.subnet_a_zone,
-#     local.subnet_d_zone,
-#   ]
+  # Один шард, два хоста в разных зонах: master и реплика. Failover делает
+  # managed-сервис, FQDN master при этом не меняется.
+  dynamic "host" {
+    for_each = toset(local.managed_redis_zones)
+    content {
+      zone      = host.value
+      subnet_id = local.managed_redis_zone_subnet_ids[host.value]
+    }
+  }
 
-#   managed_redis_zone_subnet_ids = {
-#     (local.subnet_a_zone) = local.subnet_a_id
-#     (local.subnet_d_zone) = local.subnet_d_id
-#   }
+  deletion_protection = false
+}
 
-#   managed_redis_host = yandex_mdb_redis_cluster.managed.host[0].fqdn
-# }
+locals {
+  managed_redis_password_effective = var.managed_redis_password != "" ? var.managed_redis_password : random_password.managed_redis_password.result
+
+  managed_redis_zones = [
+    local.subnet_a_zone,
+    local.subnet_d_zone,
+  ]
+
+  managed_redis_zone_subnet_ids = {
+    (local.subnet_a_zone) = local.subnet_a_id
+    (local.subnet_d_zone) = local.subnet_d_id
+  }
+
+  managed_redis_host = yandex_mdb_redis_cluster.managed.host[0].fqdn
+}
+
+output "managed_redis_cluster_id" {
+  value = yandex_mdb_redis_cluster.managed.id
+}
+
+output "managed_redis_host" {
+  value = local.managed_redis_host
+}
+
+output "managed_redis_port" {
+  value = 6379
+}
+
+output "managed_redis_password" {
+  value     = local.managed_redis_password_effective
+  sensitive = true
+}

@@ -357,9 +357,19 @@ kubectl create namespace sentry
 kubectl apply -f k8s/managed-pg-credentials.yaml
 ```
 
+### 5.2. Redis credentials (Secret для Managed Valkey)
+
+Redis — внешний Yandex Managed Valkey (`redis-managed.tf`), сабчарт Redis в кластере выключен. Чарт читает пароль из Secret `managed-redis-credentials`, ключ `redis-password` (`externalRedis.existingSecretKey` в values). Файл Secret генерирует Terraform:
+
+```bash
+kubectl apply -f k8s/managed-redis-credentials.yaml
+```
+
+Секрет нужен **до** `helm upgrade --install sentry`, иначе поды упадут на отсутствующем Secret.
+
 ### 6. Установка Sentry
 
-**Порядок зависимостей.** Чарт поднимает Redis в namespace `sentry`, PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя по отношению к чарту — это Strimzi в namespace `kafka` (§4.3); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4** (KEDA), **§4.3** (Strimzi Kafka), **§5** (Kafka credentials из Secret'а User Operator'а), **§5.1** (PostgreSQL credentials), затем команду ниже.
+**Порядок зависимостей.** Redis — внешний Yandex Managed Valkey (`externalRedis`, §5.2), PostgreSQL — внешний Yandex Managed PostgreSQL (`externalPostgresql`), а **ClickHouse работает в k8s через clickhouse-operator** (namespace `clickhouse`, `externalClickhouse` в [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/values_sentry.yaml.tpl)). Kafka по умолчанию внешняя по отношению к чарту — это Strimzi в namespace `kafka` (§4.3); встроенный Kafka включается переменной `sentry_incluster_kafka_enabled`. Сначала выполните **§0** (ClickHouse Operator + Keeper + ClickHouseInstallation), **§2–§3** (Prometheus CRD + VictoriaMetrics), **§4** (KEDA), **§4.3** (Strimzi Kafka), **§5** (Kafka credentials из Secret'а User Operator'а), **§5.1** (PostgreSQL credentials), **§5.2** (Redis credentials), затем команду ниже.
 
 Установка с `values_sentry.yaml` (генерируется из [values_sentry.yaml.tpl](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/values_sentry.yaml.tpl) через `terraform apply`): в файле заданы параметры ClickHouse из k8s-сервиса.
 
@@ -662,7 +672,7 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 - [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
 - [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
 - [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
-- [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); Redis без Sentinel, проверяется перезапуск единственного master
+- [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); сценарий для in-cluster Redis (`redis_enabled = true`), на Managed Valkey подов Redis в кластере нет
 - [k8s/chaos/kill-sentry-relay.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-relay.yaml) — убийство одного пода `sentry-relay` каждые 5 минут (`Schedule` + `PodChaos`); relay — точка приёма событий от SDK
 - [k8s/chaos/partition-sentry-postgres.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/partition-sentry-postgres.yaml) — разрыв сети из namespace `sentry` к хостам Managed PostgreSQL на 5 минут (`NetworkChaos` + `externalTargets`); хосты уникальны для стенда, их надо заменить
 - [k8s/chaos/stress-snuba-api.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/stress-snuba-api.yaml) — CPU-нагрузка 80 % на одном поде `snuba-api` 5 минут (`StressChaos`); под остаётся `Ready`, деградация только по времени ответа
@@ -750,7 +760,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Kafka | в зоне теряются один брокер и один контроллер, остаются 2 + 2 | запись с `acks=all` не останавливается, `under-replicated partitions` больше нуля в окне отказа и возвращается к нулю после |
 | Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
-| Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/TODO.md) |
+| Redis | Yandex Managed Valkey: master и реплика в A и D, failover переключает сервис, FQDN master не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
 | Traefik | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
@@ -881,14 +891,16 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 Смотрите сначала на Kafka lag, потом на бакет.
 
 Замеры на стенде (события 16 КиБ, транзакций 10 %; первые три строки — на
-узлах 4 vCPU / 20 GiB, последняя — целевой профиль):
+узлах 4 vCPU / 20 GiB, последняя — целевой профиль). Все прогоны — на
+in-cluster Redis из чарта; на Managed Valkey отдельных замеров ещё нет, поэтому
+потолок после переезда сдвигается к ingest-consumer и ClickHouse:
 
 | Конфигурация | Устойчивая скорость | Что ломается |
 |---|---|---|
 | 3 партиции, 3 пода × 1 процесс | ~85 событий/с | лаг растёт уже на 100 событиях/с |
 | 3 партиции, 3 пода × 2 процесса | ~110 событий/с | при 150+ лаг растёт |
 | 6 партиций, 3 пода × 4 процесса | ~160 событий/с | дальше упирается буфер relay в Redis |
-| 12 партиций, 12 подов × 2 процесса, узлы 8 vCPU / 32 GiB | ~500–600 событий/с (расчёт) | если упрётся — внешний Redis и шардирование ClickHouse |
+| 12 партиций, 12 подов × 2 процесса, узлы 8 vCPU / 32 GiB | ~500–600 событий/с (расчёт) | если упрётся — ingest-consumer и шардирование ClickHouse |
 
 Прогон 300 событий/с на дефолтной конфигурации (900 с, 4 шарда) дал:
 
@@ -911,12 +923,14 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
   в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
   на 500m консьюмер не успевает и падает по liveness.
-- Redis — реальный предел стенда: буфер растёт, пока relay не отдаёт события
-  в Kafka быстрее, чем их приносит SDK. `maxmemory 8gb` с политикой
-  `allkeys-lru` в `values_sentry.yaml.tpl` не даёт Redis уйти в OOMKilled, но
-  при переполнении события из буфера теряются. Персистентность (AOF)
-  выключена: она давала лишние IOPS и fork на rewrite, а после рестарта
-  теряется только неотданный буфер — принятые события уже в Kafka.
+- Redis больше не в кластере: кэш и буфер событий живут в Yandex Managed
+  Valkey (`redis-managed.tf`). Буфер растёт, пока relay не отдаёт события в
+  Kafka быстрее, чем их приносит SDK. `maxmemory-policy: allkeys-lru` и
+  персистентность `OFF` заданы на кластере: при переполнении вытесняются
+  старые ключи, теряется только неотданный буфер, а принятые события уже в
+  Kafka. Managed-сервис не уходит в `OOMKilled`, но память ограничена
+  пресетом: `hm3-c2-m8` — это 8 GiB RAM на хост, для 300+ событий/с берите
+  `hm3-c4-m16`.
 
 #### 12.2. Профиль под высокие нагрузки
 
@@ -930,7 +944,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 | relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 6 |
 | taskWorker | 1 реплика | 1–4 реплики по CPU (HPA чарта) |
 | snuba consumers | 1 реплика × 1 процесс | 1–6 реплик по лагу (KEDA) × 2 процесса |
-| Redis | 3 GiB, AOF | 8 GiB, без AOF, лимит 10 GiB |
+| Redis | 3 GiB, AOF, в кластере | Yandex Managed Valkey 9.1, `hm3-c2-m8`, 2 хоста в A и D, persistence off, `allkeys-lru` |
 | ClickHouse | без resources | requests 1 CPU / 4 GiB, limits 2 / 8 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
@@ -942,12 +956,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 Куда расти дальше, если 500–600 событий/с мало:
 
-- внешний Managed Valkey вместо Redis в кластере (один master — потолок по
-  CPU и памяти, реплика помогает только на чтение);
 - ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две
   реплики лишь дублируют запись;
-- отдельный пул непрерывных (не preemptible) узлов под Kafka, ClickHouse и
-  Redis: перезапуск брокера по preemption даёт выборы лидера и всплеск лага.
+- пресет Managed Valkey выше (`hm3-c4-m16`) и больше партиций `ingest-events`,
+  если упрётся буфер или консьюмеры;
+- отдельный пул непрерывных (не preemptible) узлов под Kafka и ClickHouse:
+  перезапуск брокера по preemption даёт выборы лидера и всплеск лага.
 
 Ограничения:
 
