@@ -43,11 +43,13 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 200m
-      memory: 512Mi
+      cpu: 500m
+      memory: 1Gi
     limits:
-      cpu: "1"
-      memory: 1536Mi
+      # Контроллеры держат метаданные групп: на 48 членах группы и частых
+      # ребалансах одного CPU мало, координатор переставал успевать.
+      cpu: "2"
+      memory: 3Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
@@ -82,13 +84,15 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: "1"
-      memory: 2Gi
+      cpu: "2"
+      memory: 4Gi
     limits:
       # Брокер с RF=3 и acks=all пишет каждое событие трижды, поэтому CPU
-      # уходит на репликацию: на 2 CPU брокер упирался раньше консьюмеров.
-      cpu: "3"
-      memory: 8Gi
+      # уходит на репликацию. На прогоне 800 событий/с RSS брокера доходил до
+      # 7.6 GiB при лимите 8 GiB, а продюсеры ловили `Timed out ProduceRequest
+      # in flight`: у брокера не оставалось запаса под page cache и GC.
+      cpu: "4"
+      memory: 12Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka

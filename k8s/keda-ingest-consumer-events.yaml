@@ -18,11 +18,12 @@ spec:
   scaleTargetRef:
     name: sentry-ingest-consumer-events
   minReplicaCount: 1
-  # Больше партиций, чем в топике ingest-events, поды не дают: лишние члены
-  # группы только перебалансируют её и роняют консьюмеры по liveness.
-  # Держите maxReplicaCount равным numPartitions из templatefile.tf (24);
-  # пропускную способность считайте по процессам: пул × concurrency
-  # (sentry.ingestConsumerEvents.concurrency) × ~20–28 событий/с.
+  # Партиции — жёсткий потолок параллелизма: под не может обрабатывать больше
+  # партиций, чем у него процессов (concurrency=2), поэтому maxReplicaCount
+  # держим равным numPartitions из templatefile.tf (24). Замер: при 24 подах
+  # в группе 26 членов (процессы внутри пода делят одно членство), то есть
+  # каждый под получает по партиции. Пропускную способность считайте по
+  # процессам: пул × concurrency × ~20–28 событий/с.
   maxReplicaCount: 24
   # pollingInterval и cooldownPeriod не заданы намеренно: KEDA 2.21 применяет
   # их только при minReplicaCount: 0 (scale-to-zero), а с minReplicaCount: 1
@@ -30,8 +31,20 @@ spec:
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
+        # Нагрузочный прогон 800 событий/с показал, почему нельзя поднимать
+        # группу постепенно. HPA добавлял по 4 пода за шаг, каждый шаг — новая
+        # ревизия группы на 24 партиции; в assignment callback arroyo ловил
+        # `KafkaError{code=_TIMED_OUT, ... Failed to get committed offsets}` и
+        # под падал (29 рестартов за 20 минут, лаг только рос). Поэтому при
+        # всплеске лага группа поднимается до maxReplicaCount одним шагом:
+        # одна ревизия вместо пяти-шести.
         scaleUp:
-          stabilizationWindowSeconds: 60
+          stabilizationWindowSeconds: 0
+          selectPolicy: Max
+          policies:
+            - type: Pods
+              value: 24
+              periodSeconds: 60
         scaleDown:
           stabilizationWindowSeconds: 300
   triggers:
