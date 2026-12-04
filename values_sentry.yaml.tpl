@@ -77,6 +77,8 @@ externalPostgresql:
 cache:
   enabled: true
 
+# Redis в кластере — только для отладки без managed-сервиса: основной путь —
+# внешний Yandex Managed Valkey (redis-managed.tf), тогда redis_enabled = false.
 redis:
   enabled: ${redis_enabled}
   # Redis — кэш project config, счётчики rate limit и буфер событий перед
@@ -117,8 +119,7 @@ externalRedis:
   host: "${external_redis.host}"
   port: ${external_redis.port}
   existingSecret: "managed-redis-credentials"
-  existingSecretKeys:
-    password: "password"
+  existingSecretKey: "redis-password"
   ssl: ${external_redis.ssl}
 %{ endif ~}
 kafka:

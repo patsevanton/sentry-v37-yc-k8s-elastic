@@ -10,6 +10,7 @@
 |-----------|-----------|-----------------|-----------|
 | Sentry App | Helm chart `sentry/sentry` v37.0.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
+| Redis | Yandex Managed Service for Valkey 9.1 (2 хоста, A и D) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
@@ -25,6 +26,7 @@
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
 - **Application**: Sentry v37.0.0 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
+- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`), in-cluster Redis выключен
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
 - **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)
@@ -43,6 +45,7 @@
 | `vmks-values.yaml.tftpl` | Шаблон Helm values для VictoriaMetrics K8s Stack (генерируется через Terraform) | При изменении мониторинга |
 | `vmks-values.yaml` | Сгенерированный Helm values для VictoriaMetrics | **НЕ редактировать вручную** — только через Terraform |
 | `ip-dns.tf` | DNS-записи и IP ingress | При изменении сетевой доступности |
+| `redis-managed.tf` | Yandex Managed Valkey: кластер, пароль, Secret `managed-redis-credentials` | При изменении Redis, пресета или топологии |
 | `*.tf` (остальные) | Terraform-ресурсы (VPC, K8S, MDB, S3) | При изменении инфраструктуры |
 | `k8s/` | Kubernetes-манифесты (мониторинг, DNS, exporters) | При изменении объектов вне Helm |
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
