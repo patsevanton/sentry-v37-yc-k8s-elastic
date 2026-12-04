@@ -931,13 +931,22 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
   offsets}` в assignment callback, то есть под падал при ребалансе;
 - на брокерах Kafka — `Timed out ProduceRequest in flight`, RSS брокера
   7.6 GiB при лимите 8 GiB;
-- 85 тыс. объектов в бакете на 831 тыс. событий: nodestore записал только
-  десятую часть, остальное осело в Kafka.
+- 85 тыс. объектов в бакете на 831 тыс. событий: до nodestore дошла только
+  десятая часть. После прогона лаг `ingest-consumer` разошёлся до нуля, а
+  очередь осталась в `taskworker-ingest`: пул ingest-воркеров (4 пода,
+  `taskWorker.autoscaling.maxReplicas: 4`) обрабатывает ~85 событий/с и
+  упирается в CPU, поэтому nodestore получает ~85 тыс. объектов за прогон.
 
 Отсюда правила:
 
 - Один процесс консьюмера обрабатывает ~20–28 событий/с (упирается в CPU и
   S3-запись на событие), поэтому ёмкость ≈ `партиции × процессы/под × 25`.
+- Потолок стенда — не relay и не ingest-consumer, а пул `taskworker-ingest`:
+  под на 2 CPU обрабатывает ~20 событий/с, четыре пода дают ~85 событий/с.
+  Пока этот пул меньше потока, события копятся в `taskworker-ingest`, а не в
+  `ingest-events`, и `objects/event` в отчёте падает. Рычаг —
+  `taskWorker.autoscaling.maxReplicas` в `values_sentry.yaml.tpl` (сейчас 4)
+  и `taskWorker.workers[ingest].replicas`.
 - Партиции — жёсткий потолок параллелизма, а не только числа подов: под не
   обрабатывает больше партиций, чем у него процессов, поэтому
   `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` держите равным
