@@ -230,6 +230,16 @@ data:
         local_limited = 0
         local_latencies: list[float] = []
         next_at = time.monotonic()
+        # Плавный выход на целевую интенсивность: потоки вступают по очереди
+        # внутри окна ramp. Раньше интервал считался как
+        # WORKERS / (RPS * elapsed/RAMP), и на старте знаменатель был почти
+        # нулём: первый же sleep уходил на минуты. На прогоне 600 событий/с с
+        # ramp 30 с это съело 256 с из 300, и генератор отправил 9 событий/с
+        # вместо 62. Отсюда и заниженные «фактические темпы» прошлых прогонов.
+        start_at = measure_start + (
+            RAMP * worker_id / WORKERS if RAMP > 0 and WORKERS > 0 else 0.0
+        )
+        interval = WORKERS / RPS_PER_SHARD if RPS_PER_SHARD > 0 else 0.0
 
         while time.monotonic() < stop_at:
             now = time.monotonic()
@@ -239,17 +249,15 @@ data:
                 time.sleep(min(measure_start - now, 1.0))
                 next_at = time.monotonic()
                 continue
-            # Плавный выход на целевую интенсивность внутри окна замера.
-            elapsed_now = now - measure_start
-            fraction = 1.0
-            if RAMP > 0 and elapsed_now < RAMP:
-                fraction = max(elapsed_now / RAMP, 0.001)
-            interval = WORKERS / max(0.001, RPS_PER_SHARD * fraction)
-
-            started = time.perf_counter()
+            if now < start_at:
+                # Своя очередь на входе в ramp.
+                time.sleep(min(start_at - now, 1.0))
+                next_at = time.monotonic()
+                continue
             is_transaction = TRANSACTION_RATIO > 0 and (
                 (index // SHARD_COUNT) % 1000
             ) < int(TRANSACTION_RATIO * 1000)
+            started = time.perf_counter()
             try:
                 payload = make_transaction(index) if is_transaction else make_event(index)
                 event_id = sentry_sdk.capture_event(payload)
