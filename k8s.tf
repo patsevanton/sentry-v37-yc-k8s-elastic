@@ -188,15 +188,15 @@ provider "helm" {
   }
 }
 
-# Upstream-чарт вместо OCI из cr.yandex: cr.yandex периодически недоступен
-# (TCP timeout), из-за чего Terraform не может скачать чарт. Образы чарта
-# лежат в registry.k8s.io, который из кластера доступен.
-resource "helm_release" "ingress_nginx" {
-  name             = "ingress-nginx"
-  repository       = "https://kubernetes.github.io/ingress-nginx"
-  chart            = "ingress-nginx"
-  version          = "4.15.1"
-  namespace        = "ingress-nginx"
+# Traefik вместо ingress-nginx: проект ingress-nginx заархивирован (март 2026),
+# новых релизов и исправлений в нём больше не будет. Чарт ставится как OCI из
+# ghcr.io — оттуда же приходит образ, поэтому Terraform не зависит от cr.yandex
+# (он периодически недоступен по TCP, и чарт из него не скачивается).
+resource "helm_release" "traefik" {
+  name             = "traefik"
+  chart            = "oci://ghcr.io/traefik/helm/traefik"
+  version          = "41.4.0"
+  namespace        = "traefik"
   create_namespace = true
 
   depends_on = [
@@ -208,34 +208,55 @@ resource "helm_release" "ingress_nginx" {
 
   values = [
     yamlencode({
-      controller = {
+      image = {
+        registry   = "ghcr.io"
+        repository = "traefik/traefik"
+      }
+      deployment = {
         # Две реплики в разных зонах: с одной репликой отказ её зоны роняет
-        # весь внешний доступ (на тесте отказа зоны Sentry был недоступен
-        # ~80 с, пока под не переехал на живой узел).
-        replicaCount = 2
-        topologySpreadConstraints = [
-          {
-            maxSkew           = 1
-            topologyKey       = "topology.kubernetes.io/zone"
-            whenUnsatisfiable = "DoNotSchedule"
-            labelSelector = {
-              matchLabels = {
-                "app.kubernetes.io/name"      = "ingress-nginx"
-                "app.kubernetes.io/instance"  = "ingress-nginx"
-                "app.kubernetes.io/component" = "controller"
-              }
+        # весь внешний доступ (на ingress-nginx это давало простой ~80 с, пока
+        # под не переезжал на живой узел).
+        replicas = 2
+      }
+      topologySpreadConstraints = [
+        {
+          maxSkew           = 1
+          topologyKey       = "topology.kubernetes.io/zone"
+          whenUnsatisfiable = "DoNotSchedule"
+          labelSelector = {
+            matchLabels = {
+              "app.kubernetes.io/name" = "traefik"
             }
           }
-        ]
-        service = {
+        }
+      ]
+      # При drain не вытеснять обе реплики сразу.
+      podDisruptionBudget = {
+        enabled      = true
+        minAvailable = 1
+      }
+      service = {
+        spec = {
+          type           = "LoadBalancer"
           loadBalancerIP = local.ingress_public_ip
         }
-        config = {
-          "log-format-escape-json" = "true"
-          "log-format-upstream" = trimspace(<<-EOT
-            {"ts":"$time_iso8601","http":{"request_id":"$req_id","method":"$request_method","status_code":$status,"url":"$host$request_uri","host":"$host","uri":"$request_uri","request_time":$request_time,"user_agent":"$http_user_agent","protocol":"$server_protocol","trace_session_id":"$http_trace_session_id","server_protocol":"$server_protocol","content_type":"$sent_http_content_type","bytes_sent":"$bytes_sent"},"nginx":{"x-forward-for":"$proxy_add_x_forwarded_for","remote_addr":"$proxy_protocol_addr","http_referrer":"$http_referer"}}
-          EOT
-          )
+      }
+      # JSON-логи доступа вместо nginx log-format-upstream: те же поля
+      # (метод, статус, путь, время, User-Agent, X-Forwarded-For, Referer).
+      accessLog = {
+        enabled = true
+        format  = "json"
+        fields = {
+          headers = {
+            defaultMode = "drop"
+            names = {
+              "User-Agent"       = "keep"
+              "X-Forwarded-For"  = "keep"
+              "X-Real-Ip"        = "keep"
+              "Referer"          = "keep"
+              "Trace-Session-Id" = "keep"
+            }
+          }
         }
       }
     })
@@ -247,21 +268,21 @@ output "k8s_cluster_credentials_command" {
 }
 
 output "ingress_public_ip" {
-  description = "External ingress-nginx IP"
+  description = "External Traefik IP"
   value       = local.ingress_public_ip
 }
 
 output "sentry_url" {
-  description = "URL Sentry (сформирован через sslip.io из публичного IP балансировщика ingress-nginx)"
+  description = "URL Sentry (сформирован через sslip.io из публичного IP балансировщика Traefik)"
   value       = "http://sentry.${local.ingress_public_ip}.sslip.io"
 }
 
 output "grafana_url" {
-  description = "URL Grafana (сформирован через sslip.io из публичного IP балансировщика ingress-nginx)"
+  description = "URL Grafana (сформирован через sslip.io из публичного IP балансировщика Traefik)"
   value       = "http://grafana.${local.ingress_public_ip}.sslip.io"
 }
 
 output "vmsingle_url" {
-  description = "URL VMSingle (сформирован через sslip.io из публичного IP балансировщика ingress-nginx)"
+  description = "URL VMSingle (сформирован через sslip.io из публичного IP балансировщика Traefik)"
   value       = "http://vmsingle.${local.ingress_public_ip}.sslip.io"
 }
