@@ -158,11 +158,11 @@ kubectl get crd | grep monitoring.coreos.com
 
 Стек [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) поднимает оператор VictoriaMetrics, **VMSingle**, **VMAgent**, **Grafana**, **vmalert**, Alertmanager, **node-exporter** и **kube-state-metrics**.
 
-Нужен уже установленный **ingress-nginx** с классом `nginx` или Gateway API.
+Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит ingress-nginx сам (`helm_release.ingress_nginx` в `k8s.tf`) из upstream-чарта `https://kubernetes.github.io/ingress-nginx` версии **4.15.1**. OCI-чарт Yandex Marketplace из `cr.yandex` не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. Образы upstream-чарта лежат в `registry.k8s.io`, который из кластера доступен.
+Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **41.4.0**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
 
-Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB чарта (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
+Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
 ```bash
 kubectl create namespace vmks
@@ -183,7 +183,7 @@ kubectl -n vmks get secret vmks-grafana -o jsonpath='{.data.admin-password}' | b
 
 Логин по умолчанию — `admin` (его можно прочитать из ключа `admin-user` того же Secret).
 
-Веб-интерфейс Grafana доступен по адресу, сформированному через sslip.io из публичного IP балансировщика ingress-nginx (получите IP командой `terraform output -raw ingress_public_ip`):
+Веб-интерфейс Grafana доступен по адресу, сформированному через sslip.io из публичного IP балансировщика Traefik (получите IP командой `terraform output -raw ingress_public_ip`):
 
 ```bash
 echo "http://grafana.$(terraform output -raw ingress_public_ip).sslip.io"
@@ -373,7 +373,7 @@ helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
 
 **Устанавливается долго:** первый `helm upgrade --install` часто занимает 20–40 минут.
 
-После установки зайдите в Sentry в браузере по адресу, сформированному через sslip.io из публичного IP балансировщика ingress-nginx (получите IP командой `terraform output -raw ingress_public_ip`):
+После установки зайдите в Sentry в браузере по адресу, сформированному через sslip.io из публичного IP балансировщика Traefik (получите IP командой `terraform output -raw ingress_public_ip`):
 
 ```bash
 echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
@@ -552,19 +552,21 @@ curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/label/__name__/values" \
 
 ### 8. Доступ к Sentry
 
-Sentry доступен через [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) (стандартный `Ingress`) по адресу, сформированному через sslip.io из публичного IP балансировщика. Получите IP и сформируйте URL:
+Sentry доступен через [Traefik](https://traefik.io/) по адресу, сформированному через sslip.io из публичного IP балансировщика. Получите IP и сформируйте URL:
 
 ```bash
 LB_IP=$(terraform output -raw ingress_public_ip)
 echo "http://sentry.${LB_IP}.sslip.io"
 ```
 
-> **sslip.io** — бесплатный wildcard-DNS: `<anything>.<IP>.sslip.io` всегда резолвится в `<IP>`. Собственная DNS-зона не нужна: имя `sentry.<IP>.sslip.io` автоматически резолвится в IP балансировщика ingress-nginx.
+> Sentry публикуется не стандартным `Ingress`, а `IngressRoute` (`traefikIngressRoute.enabled` в `values_sentry.yaml`): ingest (`/api/<project>/…`, `/api/store`, `/api/0/relays`) должен уходить в `relay`, остальное — в `web`, а в `Ingress` регэкспы не выразить. Grafana и VMSingle остаются обычными `Ingress` с классом `traefik`.
 
-Убедитесь, что `LoadBalancer` ingress-nginx получил внешний IP, совпадающий с `terraform output -raw ingress_public_ip`:
+> **sslip.io** — бесплатный wildcard-DNS: `<anything>.<IP>.sslip.io` всегда резолвится в `<IP>`. Собственная DNS-зона не нужна: имя `sentry.<IP>.sslip.io` автоматически резолвится в IP балансировщика Traefik.
+
+Убедитесь, что `LoadBalancer` Traefik получил внешний IP, совпадающий с `terraform output -raw ingress_public_ip`:
 
 ```bash
-kubectl -n ingress-nginx get svc
+kubectl -n traefik get svc traefik
 ```
 
 ### 9. Демо-клиенты Sentry
@@ -749,7 +751,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
 | Redis чарта Sentry | master без Sentinel: если зона с master — кэш и буфер событий недоступны до пересоздания пода | простой ограничен пересозданием пода; ограничение отмечено в [TODO.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/TODO.md) |
-| ingress-nginx | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
+| Traefik | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
 Провалом считаются: потеря кворума Keeper, остановка записи в Kafka, поды остановленного узла, оставшиеся `Pending` после `Ready` узла (кроме зонального PVC — он возвращается только со своей зоной), и Sentry, не восстановившийся за `--wait-timeout`. Восстановление подов считается по конкретному узлу, а не по зоне: часть подов после отказа переезжает в другую зону, и «подов в зоне стало как было» не выполняется уже никогда.
@@ -812,14 +814,14 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 Что показал прогон:
 
 - **Кворум не терялся ни в одном компоненте.** Keeper отвечал на `system.zookeeper` всё время, Kafka на двух брокерах держала `min.insync.replicas=2` и вернула `under-replicated partitions` к нулю за 3 минуты, ClickHouse продолжал отдавать запросы с двух реплик. Реплика ClickHouse в зоне E перезапустилась (`RESTARTS 1`), но в таблицу это не попало: прогон шёл на старой версии счётчика, который смотрел `system.clusters.errors_count`, а он обновляется только после неудачных соединений. Скрипт теперь считает готовые поды ClickHouse и такую просадку увидит.
-- **Внешний доступ пропал на ~80 с.** Причина — единственная реплика `ingress-nginx`: контроллер жил именно в зоне E, и после остановки узла Sentry не отвечал, пока под не переехал на живой узел (балансировщик в это время отдавал ошибку или таймаут). Это не дефект Sentry и не потеря данных. Исправлено: `helm_release.ingress_nginx` теперь ставит две реплики с жёстким разведением по зонам (`k8s.tf`). Потеря реплики проверена удалением пода (адрес отвечал `200` без перерыва) и остановкой узла с одной из реплик — см. контрольный прогон ниже.
+- **Внешний доступ пропал на ~80 с.** Причина — единственная реплика ingress-контроллера (тогда ещё `ingress-nginx`): контроллер жил именно в зоне E, и после остановки узла Sentry не отвечал, пока под не переехал на живой узел (балансировщик в это время отдавал ошибку или таймаут). Это не дефект Sentry и не потеря данных. Исправлено: `helm_release.traefik` ставит две реплики с жёстким разведением по зонам (`k8s.tf`). Потеря реплики проверена удалением пода (адрес отвечал `200` без перерыва) и остановкой узла с одной из реплик — см. контрольный прогон ниже.
 - **Дольше всего возвращался под ClickHouse с зональным PVC (733 с).** Остальные поды зоны поднялись раньше; `730` из `779` секунд — это отсоединение и присоединение `yc-network-ssd` к пересозданному узлу, а не деградация Sentry.
 - **Managed PostgreSQL не переключался:** в зоне E хостов нет, стенд это пережил без изменений в базе.
 - **Узел вернула node group.** `restore_action` в отчёте — `none`: ВМ пересоздана managed node group (`auto repair`), вручную `yc compute instance start` не понадобился.
 
 Отчёты этого прогона лежат в `artifacts/zone-failure-20261202T110357Z/` (каталог в `.gitignore`).
 
-**Контрольный прогон после исправления (02.12.2026, зона `ru-central1-d`).** Остановлен узел `cl11j66f8cnm3s0k6nq9-okol`, на котором стояла одна из двух реплик ingress-nginx.
+**Контрольный прогон после исправления (02.12.2026, зона `ru-central1-d`).** Остановлен узел `cl11j66f8cnm3s0k6nq9-okol`, на котором стояла одна из двух реплик ingress-контроллера (тогда ещё `ingress-nginx`).
 
 | Событие | С, от остановки |
 |---|---|

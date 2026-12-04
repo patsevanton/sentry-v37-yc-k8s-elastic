@@ -15,10 +15,8 @@ grafana:
       cpu: 200m
       memory: 512Mi
   ingress:
-    ingressClassName: nginx
+    ingressClassName: traefik
     enabled: true
-    annotations:
-      nginx.ingress.kubernetes.io/ssl-redirect: "false"
     hosts:
       - grafana.${ingress_public_ip}.sslip.io
 
@@ -52,9 +50,7 @@ victoria-metrics-operator:
 vmsingle:
   ingress:
     enabled: true
-    ingressClassName: nginx
+    ingressClassName: traefik
     path: /
-    annotations:
-      nginx.ingress.kubernetes.io/ssl-redirect: "false"
     hosts:
       - vmsingle.${ingress_public_ip}.sslip.io

@@ -56,9 +56,7 @@ locals {
     user_email                    = "admin@sentry.local"
     ingress_public_ip             = local.ingress_public_ip
     system_url                    = "http://sentry.${local.ingress_public_ip}.sslip.io"
-    ingress_enabled               = true
     ingress_hostname              = "sentry.${local.ingress_public_ip}.sslip.io"
-    ingress_class_name            = "nginx"
     kafka_credentials_secret_name = local.kafka_credentials_secret_name
 
     filestore = {

@@ -7,10 +7,20 @@ route:
   main:
     enabled: false
 
+# Маршруты Sentry: ingest (/api/<project>/…, /api/store, /api/0/relays) уходит
+# в relay, остальное — в web. Стандартный Ingress этого не выражает: Traefik
+# трактует pathType ImplementationSpecific как PathPrefix, и регэкспы в пути
+# становятся литералами. Поэтому используется IngressRoute — штатный для Traefik
+# режим чарта, где правила заданы явными PathRegexp/PathPrefix с приоритетами.
 ingress:
-  enabled: ${ingress_enabled}
-  ingressClassName: "${ingress_class_name}"
+  enabled: false
   hostname: "${ingress_hostname}"
+
+traefikIngressRoute:
+  enabled: true
+  hostname: "${ingress_hostname}"
+  entryPoints:
+    - web
 
 system:
   url: "${system_url}"

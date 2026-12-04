@@ -136,7 +136,7 @@ sentry_url() {
   if [[ -z "${url}" ]]; then
     ip="$(terraform output -raw ingress_public_ip 2>/dev/null || true)"
     if [[ -z "${ip}" ]]; then
-      ip="$(kubectl -n ingress-nginx get svc ingress-nginx-controller \
+      ip="$(kubectl -n traefik get svc traefik \
         -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
     fi
     [[ -n "${ip}" ]] && url="http://sentry.${ip}.sslip.io"
