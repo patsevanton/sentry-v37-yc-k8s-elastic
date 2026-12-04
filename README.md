@@ -24,10 +24,11 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 8 vCPU, 32 GiB RAM, autoscale 1–2 узла в A/D и 1 узел в E (квота зоны), диск узла `network-ssd` 65 GiB. Узлы preemptible: стенд живёт часами, а не сутками.
+- Node group в A, D и E — 8 vCPU, 32 GiB RAM, autoscale 1–3 узла в A/D (старт 2) и 1 узел в E (квота зоны — 8 vCPU), диск узла `network-ssd` 65 GiB. Узлы preemptible: стенд живёт часами, а не сутками. Квоты A/D — 96 vCPU и 256 GiB, поэтому три узла там помещаются.
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Тома Sentry (taskbroker) и Grafana тоже в `yc-network-ssd`: класс задан явно в `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`, иначе они уходят на дефолтный `yc-network-hdd` и встают в `Pending` при исчерпании квоты на HDD.
-- Managed PostgreSQL — два хоста в A и D.
+- Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), два хоста в A и D.
+- Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), два хоста в A и D.
 - Kafka (Strimzi) — SSD-тома в пулах A/D/E.
 - Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
 
@@ -425,7 +426,7 @@ helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 ```
 
-- **minReplicaCount:** 1, **maxReplicaCount:** 12 (равно числу партиций `ingest-events`)
+- **minReplicaCount:** 1, **maxReplicaCount:** 24 (равно числу партиций `ingest-events`)
 - **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle (§7.1). Порог `5000`, activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
 - **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
@@ -866,6 +867,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 ./scripts/test-nodestore-perf.sh --rps 300 --duration 900 --shards 4 \
   --workers 8 --ramp 120 --transaction-ratio 0.1 \
   --s3-objects 5000 --s3-concurrency 32 --yes
+
+# Профиль под высокую нагрузку: 800 событий/с восемью шардами, 20 минут,
+# 15 % транзакций, ramp 3 минуты, 20000 объектов в прямом замере S3.
+./scripts/test-nodestore-perf.sh --rps 800 --duration 1200 --shards 8 \
+  --workers 16 --ramp 180 --transaction-ratio 0.15 \
+  --s3-objects 20000 --s3-concurrency 64 --yes
 ```
 
 Перед запуском скрипт проверяет, что в `sentry.conf.py` действительно `SENTRY_NODESTORE = "sentry_nodestore_s3...`", что есть ключи `NODESTORE_S3_*` и DSN (по умолчанию — Secret `demo-python/sentry-dsn-python`, создаётся `./scripts/deploy-demo.sh`). Если Sentry ещё на старом бэкенде, скрипт останавливается с подсказкой.
@@ -901,6 +908,7 @@ in-cluster Redis из чарта; на Managed Valkey отдельных зам�
 | 3 партиции, 3 пода × 2 процесса | ~110 событий/с | при 150+ лаг растёт |
 | 6 партиций, 3 пода × 4 процесса | ~160 событий/с | дальше упирается буфер relay в Redis |
 | 12 партиций, 12 подов × 2 процесса, узлы 8 vCPU / 32 GiB | ~500–600 событий/с (расчёт) | если упрётся — ingest-consumer и шардирование ClickHouse |
+| 24 партиции, до 24 подов × 2 процесса, узлы 8 vCPU / 32 GiB (A/D от 2 до 3), Valkey 16 GiB | ~1000–1300 событий/с (расчёт) | один шард ClickHouse: все вставки идут в него, реплики только дублируют запись |
 
 Прогон 300 событий/с на дефолтной конфигурации (900 с, 4 шарда) дал:
 
@@ -919,7 +927,7 @@ in-cluster Redis из чарта; на Managed Valkey отдельных зам�
 - Партиции — жёсткий потолок: KEDA не поднимет больше подов, чем партиций,
   лишние только перезапускают группу (liveness падает на ребалансе).
   `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` должен совпадать
-  с `numPartitions` в `templatefile.tf` (сейчас 12).
+  с `numPartitions` в `templatefile.tf` (сейчас 24).
 - `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
   в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
   на 500m консьюмер не успевает и падает по liveness.
@@ -929,8 +937,8 @@ in-cluster Redis из чарта; на Managed Valkey отдельных зам�
   персистентность `OFF` заданы на кластере: при переполнении вытесняются
   старые ключи, теряется только неотданный буфер, а принятые события уже в
   Kafka. Managed-сервис не уходит в `OOMKilled`, но память ограничена
-  пресетом: `hm3-c2-m8` — это 8 GiB RAM на хост, для 300+ событий/с берите
-  `hm3-c4-m16`.
+  пресетом: `hm3-c4-m16` — это 16 GiB RAM на хост, рабочий профиль для
+  600–800 событий/с; выше — следующий пресет или больше шардов.
 
 #### 12.2. Профиль под высокие нагрузки
 
@@ -938,14 +946,15 @@ in-cluster Redis из чарта; на Managed Valkey отдельных зам�
 
 | Узел | Было | Стало |
 |---|---|---|
-| Node group | 4 vCPU / 20 GiB, 1–3 узла | 8 vCPU / 32 GiB, 1–2 узла в A/D и 1 в E (квота зоны) |
-| Kafka | 6 партиций, брокер 1 CPU / 2 GiB | 12 партиций, брокер 1 CPU / 2 GiB (лимит 3 / 8 GiB) |
-| ingest-consumer | 2 процесса, лимит 2 CPU | 12 подов × 2 процесса, 300m / 2 CPU |
-| relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 6 |
+| Node group | 4 vCPU / 20 GiB, 1–3 узла | 8 vCPU / 32 GiB, 1–3 узла в A/D (старт 2) и 1 в E |
+| Kafka | 6 партиций, брокер 1 CPU / 2 GiB | 24 партиции, брокер 1 CPU / 2 GiB (лимит 3 / 8 GiB) |
+| ingest-consumer | 2 процесса, лимит 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU |
+| relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 8 |
 | taskWorker | 1 реплика | 1–4 реплики по CPU (HPA чарта) |
-| snuba consumers | 1 реплика × 1 процесс | 1–6 реплик по лагу (KEDA) × 2 процесса |
-| Redis | 3 GiB, AOF, в кластере | Yandex Managed Valkey 9.1, `hm3-c2-m8`, 2 хоста в A и D, persistence off, `allkeys-lru` |
-| ClickHouse | без resources | requests 1 CPU / 4 GiB, limits 2 / 8 GiB |
+| snuba consumers | 1 реплика × 1 процесс | 1–8 реплик по лагу (KEDA), rust-consumer без `--processes` |
+| Redis | 3 GiB, AOF, в кластере | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 2 хоста в A и D, persistence off, `ALLKEYS_LRU` |
+| PostgreSQL | `s2.micro` (2 vCPU / 8 GiB) | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 2 хоста в A и D |
+| ClickHouse | без resources | requests 2 CPU / 8 GiB, limits 4 / 12 GiB, том 30 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
 
@@ -954,11 +963,11 @@ in-cluster Redis из чарта; на Managed Valkey отдельных зам�
 - **CPU (HPA):** relay, web и taskWorker. Taskworker берёт задачи из
   taskbroker по gRPC, а не из Kafka, поэтому лаг Kafka для него не метрика.
 
-Куда расти дальше, если 500–600 событий/с мало:
+Куда расти дальше, если 1000–1300 событий/с мало:
 
 - ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две
   реплики лишь дублируют запись;
-- пресет Managed Valkey выше (`hm3-c4-m16`) и больше партиций `ingest-events`,
+- пресет Managed Valkey выше `hm3-c4-m16` и больше партиций `ingest-events`,
   если упрётся буфер или консьюмеры;
 - отдельный пул непрерывных (не preemptible) узлов под Kafka и ClickHouse:
   перезапуск брокера по preemption даёт выборы лидера и всплеск лага.

@@ -47,11 +47,13 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   # в 91–98 %, и поды HPA (relay, консьюмеры, snuba) висели в Pending.
   # Узлы preemptible: стенд живёт часами, а не сутками, и перезапуск
   # допустим; для постоянной нагрузки это надо менять.
+  # Квота зоны A — 96 vCPU и 256 GiB, поэтому здесь можно держать три узла:
+  # этого хватает профилю 800+ событий/с (24 партиции, до 24 ingest-подов).
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 2
-      initial = 1
+      max     = 3
+      initial = 2
     }
   }
 
@@ -91,11 +93,12 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
+  # Квота зоны D — 96 vCPU и 256 GiB, как и в A.
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 2
-      initial = 1
+      max     = 3
+      initial = 2
     }
   }
 
