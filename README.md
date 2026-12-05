@@ -14,7 +14,7 @@
 - VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana, vmalert, node-exporter, kube-state-metrics).
 - Мониторинг Sentry через Prometheus exporter.
 - Мониторинг Strimzi Kafka в Grafana (JMX Prometheus Exporter и Kafka Exporter через VMPodScrape).
-- Демо-клиенты Sentry (Python/FastAPI, Node.js/Express) и загрузка source maps.
+- Демо-клиенты Sentry (Python/FastAPI, Node.js/Express).
 
 ## Применение через Terraform (корень репозитория)
 
@@ -161,7 +161,7 @@ kubectl get crd | grep monitoring.coreos.com
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.0.1**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
+Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.1.0**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
@@ -279,7 +279,7 @@ kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.
 
 ### 4.3. Kafka на Strimzi
 
-Yandex Managed Kafka больше не используется: Kafka живёт в том же кластере через [Strimzi](https://strimzi.io/). Манифесты — в [k8s/strimzi/](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/tree/master/k8s/strimzi):
+Yandex Managed Kafka больше не используется: Kafka живёт в том же кластере через [Strimzi](https://strimzi.io/). Манифесты — в [k8s/strimzi/](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/tree/main/k8s/strimzi):
 
 | Файл | Что создаёт |
 |------|-------------|
@@ -399,17 +399,17 @@ echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
 
 В 37.0.0 два ломающих изменения:
 
-- **Redis переехал с `bitnamilegacy/redis` на официальный образ** `docker.io/redis` ([PR #2336](https://github.com/sentry-kubernetes/charts/pull/2336)). Сабчарт остаётся `bitnamicharts/redis` 17.11.3: старт-скрипты, `redis.conf` и health-пробы чарт рендерит сам, поэтому каталог данных (`/data`), формат AOF и PVC не меняются. На стенде после обновления master поднялся на существующем 46-мегабайтном AOF без потери буфера.
+- **Redis переехал с `bitnamilegacy/redis` на официальный образ** `docker.io/redis` ([PR #2336](https://github.com/sentry-kubernetes/charts/pull/2336)). Если Redis остаётся в кластере (`redis_enabled = true`), сабчарт `bitnamicharts/redis` 17.11.3 продолжает работать: старт-скрипты, `redis.conf` и health-пробы чарт рендерит сам, поэтому каталог данных (`/data`), формат AOF и PVC не меняются. После обновления master поднимается на существующем AOF без потери буфера.
 - **Удалён `sentry.taskBroker.hooks.skipMigrateJob`** — замены-алиаса нет, вместо него `hooks.taskbrokerMigrate.enabled=false`. На стенде этот ключ не задан, менять values не пришлось.
 
-Остальные манифесты не изменились: `helm template` для 36.2.0 и 37.0.0 с текущими values отличается только версией чарта в лейблах и образом Redis.
+Остальные манифесты не изменились: `helm template` для 36.2.0 и 37.0.0 с values на момент обновления отличается только версией чарта в лейблах и образом Redis.
 
 ```bash
 helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
   -f values_sentry.yaml --timeout=3600s --wait
 ```
 
-После обновления проверьте, что все поды `Running`, а события доходят: `sentry-taskbroker-*` перезапускаются на новом образе, `sentry-sentry-redis-master-0` поднимается на прежнем PVC.
+После обновления проверьте, что все поды `Running`, а события доходят: `sentry-taskbroker-*` перезапускаются на новом образе. Если Redis ещё в кластере (`redis_enabled = true`), его master `sentry-sentry-redis-master-0` поднимается на существующем PVC; на Managed Valkey подов Redis в кластере нет.
 
 #### Обновление чарта до 36.2.0
 
@@ -460,7 +460,7 @@ kubectl -n sentry get scaledobject taskworker-ingest
 kubectl -n sentry get hpa keda-hpa-taskworker-ingest
 ```
 
-> Триггер по группе `taskworker-ingest` в ScaledObject для ingest-consumer не ставится: это следующее звено конвейера. С Sentry 36 топик читает `sentry-taskbroker-ingest` (consumer group `taskworker-ingest`), а воркерам задачи уходят по gRPC, поэтому по этой группе скейлится отдельный ScaledObject — [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml) (§4.1).
+> Триггер по группе `taskworker-ingest` в ScaledObject для ingest-consumer не ставится: это следующее звено конвейера. С Sentry 36 топик читает `sentry-taskbroker-ingest` (consumer group `taskworker-ingest`), а воркерам задачи уходят по gRPC, поэтому по этой группе скейлится отдельный ScaledObject — [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml) (§4).
 
 ### 7. Мониторинг Sentry (Prometheus exporter)
 
@@ -738,7 +738,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 | Эксперимент | Что видели |
 |---|---|
-| `PodChaos` kill Redis master | Sentry отвечал `200` всё время, но relay ~70 секунд писал `failed to communicate with redis`. Под переехал на другой узел, а PVC (`ReadWriteOnce`) не мог отцепиться: `Multi-Attach error`, `AttachVolume.Attach succeeded` только через 50 с. События, которые в это окно лежали в буфере Redis, потеряны вместе с AOF-хвостом. |
+| `PodChaos` kill Redis master (только in-cluster Redis) | Sentry отвечал `200` всё время, но relay ~70 секунд писал `failed to communicate with redis`. Под переехал на другой узел, а PVC (`ReadWriteOnce`) не мог отцепиться: `Multi-Attach error`, `AttachVolume.Attach succeeded` только через 50 с. События, которые в это окно лежали в буфере Redis, потеряны вместе с AOF-хвостом. На Managed Valkey подов Redis в кластере нет, эксперимент к текущему стенду не применяется. |
 | `PodChaos` kill `sentry-relay` | Под убит, новый создан за ~20 секунд, Sentry и ingest не заметили: реплик relay несколько, трафик обслуживали остальные. |
 | `NetworkChaos` partition к PostgreSQL | Во время 45-секундного разрыва первая проба дала `000`, следующая сразу `200`; в логах `sentry-web` и `snuba-api` ошибок соединения нет — переживают за счёт пула и ретраев. |
 | `StressChaos` на `snuba-api` | Под упёрся в свой лимит: cgroup потреблял 0.50 ядра из `limits.cpu: 500m`, throttling 4.4 с из 10 с. Sentry отвечал `200`, ingest не встал. |
@@ -810,7 +810,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 **Ограничения.**
 
 - PVC ClickHouse, Keeper и Kafka зональные (`yc-network-ssd`). Под возвращается только в свою зону, поэтому до возврата узла он остаётся `Pending`. Это ожидаемое поведение, а не зависший rollout.
-- Узлы preemptible, autoscale 1–3 (в E — 1–2). После отказа свободной ёмкости в двух живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел.
+- Узлы preemptible, autoscale 1–3 в каждой зоне. После отказа свободной ёмкости в двух живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел.
 - Поды Sentry (snuba, taskworker, ingest-consumer) не разведены по зонам: у чарта нет `topologySpreadConstraints`. Отказ зоны для них — это перезапуск на живых узлах, а не мгновенное переключение.
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
 - Это тест потери зоны, а не планового обслуживания. Для `drain` проверяются PDB: у Kafka `minAvailable: 2`, у ClickHouse и Keeper PDB операторы не создают.
@@ -888,7 +888,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - Managed PostgreSQL не затронут: его хосты — ВМ под управлением сервиса, а не узлы кластера; обе реплики после прогона `ALIVE` (`MASTER` в A, `REPLICA` в D).
 - Подов в зоне D стало 42 вместо 44: после отказа часть подов переехала в другие зоны, а узел, добавленный автоскейлером под реплику ingress, позже свернулся. Поэтому критерий восстановления в скрипте и считается по подам узла.
 
-Отчёты контрольного прогона — в `artifacts/zone-failure-20261202T115737Z/`.
+Отчёты контрольного прогона — в `artifacts/zone-failure-20261202T115737Z/` (каталог в `.gitignore`).
 
 ### 12. Нагрузочный тест S3 nodestore
 
@@ -994,7 +994,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - лаг `ingest-consumer` 0 до и 0 после, ни одного рестарта контейнера, все
   поды в Running;
 - objects/event 0.60: генератор обогнал пул `taskworker-ingest`, и очередь
-  снова встала там.
+  встала именно там.
 
 Отсюда правила:
 
@@ -1030,19 +1030,21 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
   при пороге 5000 лаг 327 тыс. даёт максимум, лаг 15 тыс. — три пода. Если
   нужен быстрый выход на максимум при небольшом лаге, уменьшайте порог.
 - Генератор должен выходить на темп постепенно, но без потери окна замера:
-  потоки вступают по очереди внутри `--ramp`. Прежняя формула считала
-  интервал как `WORKERS / (RPS × elapsed/RAMP)`, на старте знаменатель был
-  почти нулём, и первый `sleep` уходил на минуты: прогон 600 событий/с с
-  ramp 30 с отправил 9 событий/с вместо 62 за 300 с. Поэтому все прошлые
-  «фактические темпы» ниже цели — это недодача генератора, а не потолок
-  стенда; смотрите на долю от плана.
+  потоки вступают по очереди внутри `--ramp`. Интервал считается как
+  `WORKERS / RPS_PER_SHARD`, а момент вступления потока — как
+  `RAMP × worker_id / WORKERS`. Формула вида
+  `WORKERS / (RPS × elapsed/RAMP)` давала на старте знаменатель почти ноль:
+  первый `sleep` уходил на минуты, и прогон 600 событий/с с ramp 30 с
+  отправил 9 событий/с вместо 62 за 300 с. Заниженные «фактические темпы»
+  в отчётах — это недодача генератора, а не потолок стенда; смотрите на
+  долю от плана.
 - Диски брокеров считайте по объёму топиков, а не «на глазок»: тема с 24
   партициями при `log.retention.bytes=512Mi` занимает до 4 GiB на брокере
   (8 партиций × 512 MiB), а в пайплайне полтора десятка тем. На прогоне
   600 событий/с том 20 GiB заполнился за час (19.4 GiB), после чего брокеры
   ушли в `CrashLoopBackOff` с `No space left on device` в
   `FileQuorumStateStore`, а продюсеры — в `Timed out ProduceRequest`. В
-  `k8s/strimzi/kafka.yaml` под это заложено 64 GiB на брокера.
+  `k8s/strimzi/kafka.yaml` под это заложено 100 GiB на брокера.
 - `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
   в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
   на 500m консьюмер не успевает и падает по liveness.
@@ -1292,7 +1294,7 @@ TF_VAR_relay_kafka_compression=zstd terraform apply
 
 ##### Как сравнить на стенде
 
-1. Стенд должен быть чистым: бэклог прошлых прогонов в партициях искажает
+1. Стенд должен быть чистым: бэклог в партициях от предыдущей нагрузки искажает
    размер логов. Один и тот же профиль нагрузки и один и тот же набор
    проектов в обоих прогонах.
 2. Прогон с `lz4` (дефолт), с меткой в отчёте:
@@ -1341,8 +1343,8 @@ TF_VAR_relay_kafka_compression=zstd terraform apply
 
 Стенд пересобран с нуля (`terraform destroy` + `apply`) на `main`: Kubernetes
 1.35, узлы в A/D/E по 16 vCPU / 64 GiB / 50 GiB SSD, Sentry 37.0.0, Kafka
-Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагрузки выше прошлых
-прогонов: **1800 событий/с, 1800 с, 20 шардов по 16 потоков, ramp 300 с,
+Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагрузки выше
+профиля 1200: **1800 событий/с, 1800 с, 20 шардов по 16 потоков, ramp 300 с,
 36 проектов**, события 12 КиБ, 10 % транзакций, прямой замер S3 — 40 000
 объектов при concurrency 128.
 
@@ -1371,5 +1373,5 @@ Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагру
   медленная ступень.
 - **objects/event 0.066 — артефакт замера, а не потеря событий.** Бакет
   сравнивается сразу после нагрузки, когда значительная часть событий ещё
-  лежит в Kafka; на прошлых высоких профилях выходило 0.07–0.15 при том же
+  лежит в Kafka; на профилях 1200 и 800 выходило 0.07–0.15 при том же
   поведении. Транзакции в nodestore не пишутся.

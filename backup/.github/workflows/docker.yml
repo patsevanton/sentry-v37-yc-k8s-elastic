@@ -74,7 +74,7 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ matrix.image }}-${{ needs.release.outputs.version }}
             ghcr.io/${{ github.repository }}:${{ matrix.image }}-latest
 
-      # Прежние теги без префикса (только sentry), как в однообразной сборке.
+      # Дополнительные теги без префикса для образа sentry.
       - name: Alias default tags (sentry)
         if: matrix.image == 'sentry'
         run: |
