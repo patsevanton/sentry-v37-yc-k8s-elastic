@@ -60,6 +60,7 @@ locals {
     system_url                    = "http://sentry.${local.ingress_public_ip}.sslip.io"
     ingress_hostname              = "sentry.${local.ingress_public_ip}.sslip.io"
     kafka_credentials_secret_name = local.kafka_credentials_secret_name
+    relay_kafka_compression       = var.relay_kafka_compression
 
     filestore = {
       s3 = {

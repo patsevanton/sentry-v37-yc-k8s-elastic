@@ -184,9 +184,16 @@ relay:
       requestTimeoutMs: 30000
     # В чарте 37 это соседний ключ, а не поле внутри `kafkaConfig`:
     # шаблон relay дописывает список прямо в `kafka_config`.
+    #
+    # lz4 по умолчанию: самый дешёвый по CPU кодек, а на профиле 1200 CPU
+    # relay был расходным ресурсом (2 CPU на под). zstd сжимает JSON-события
+    # на 15–25 % плотнее и тоже поддержан: relay собирает rdkafka с фичей
+    # `zstd`, консьюмеры (arroyo, snuba) — на librdkafka. Переключается
+    # переменной relay_kafka_compression и проверяется замером: сравните
+    # размер партиций и CPU relay/консьюмеров на одном и том же профиле.
     additionalKafkaConfig:
       - name: compression.type
-        value: lz4
+        value: ${relay_kafka_compression}
   resources:
     requests:
       cpu: 300m

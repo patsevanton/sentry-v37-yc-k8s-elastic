@@ -139,8 +139,12 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   version     = "1.35"
 
   # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
-  # Квота зоны — 8 vCPU, поэтому при 8 vCPU на узел здесь максимум один
-  # узел: масштабирование идёт за счёт A и D.
+  # Узел того же профиля, что в A и D: при 8 vCPU / 32 GiB зона E была
+  # структурным перекосом — на ней живут брокер Kafka, реплика ClickHouse,
+  # Keeper и часть консьюмеров. Под узел 16 vCPU нужна такая же квота в
+  # зоне E (сейчас 8 vCPU); пока квота не поднята, apply в E не пройдёт.
+  # Масштабирование по-прежнему за счёт A и D: в E ровно одна node group
+  # на одну реплику каждого распределённого компонента.
   scale_policy {
     auto_scale {
       min     = 1
@@ -164,8 +168,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
     }
 
     resources {
-      memory = 32
-      cores  = 8
+      memory = 64
+      cores  = 16
     }
 
     boot_disk {
