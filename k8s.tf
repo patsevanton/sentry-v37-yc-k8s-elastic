@@ -43,12 +43,12 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # 8 vCPU / 32 GiB на узел: при 4 vCPU / 20 GiB requests на узлах упирались
-  # в 91–98 %, и поды HPA (relay, консьюмеры, snuba) висели в Pending.
-  # Узлы preemptible: стенд живёт часами, а не сутками, и перезапуск
-  # допустим; для постоянной нагрузки это надо менять.
-  # Квота зоны A — 96 vCPU и 256 GiB, поэтому здесь можно держать три узла:
-  # этого хватает профилю 800+ событий/с (24 партиции, до 24 ingest-подов).
+  # 16 vCPU / 64 GiB на узел: профиль 800 событий/с упирался в CPU узлов
+  # 8 vCPU / 32 GiB, а пул taskworker не мог вырасти (24 × 2 CPU некуда
+  # планировать). Узлы preemptible: стенд живёт часами, а не сутками.
+  # Квота зоны A — 96 vCPU, 256 GiB и 340 GiB SSD. Три узла по 16 vCPU дают
+  # 48 vCPU, диск узла уменьшен до 50 GiB, чтобы Kafka + ClickHouse + Keeper
+  # в этой же зоне уложились в квоту SSD (см. §12 README).
   scale_policy {
     auto_scale {
       min     = 1
@@ -72,13 +72,13 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
     }
 
     resources {
-      memory = 32
-      cores  = 8
+      memory = 64
+      cores  = 16
     }
 
     boot_disk {
       type = "network-ssd"
-      size = 65
+      size = 50
     }
 
     scheduling_policy {
@@ -93,7 +93,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # Квота зоны D — 96 vCPU и 256 GiB, как и в A.
+  # Квота зоны D — 96 vCPU, 256 GiB и 340 GiB SSD, как и в A.
   scale_policy {
     auto_scale {
       min     = 1
@@ -117,13 +117,13 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
     }
 
     resources {
-      memory = 32
-      cores  = 8
+      memory = 64
+      cores  = 16
     }
 
     boot_disk {
       type = "network-ssd"
-      size = 65
+      size = 50
     }
 
     scheduling_policy {
@@ -170,7 +170,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
 
     boot_disk {
       type = "network-ssd"
-      size = 65
+      size = 50
     }
 
     scheduling_policy {

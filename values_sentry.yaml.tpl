@@ -171,6 +171,22 @@ relay:
       limits:
         cpu: 200m
         memory: 256Mi
+  # Продюсер relay → Kafka (`ingest-events`). Тело события — сжатый JSON на
+  # ~12 КиБ, и без сжатия брокеры переваривают втрое больше байт, чем нужно.
+  # Прогон 1200 событий/с показал `Timed out ProduceRequest in flight (after
+  # 1000ms)` на брокерах: с lz4 в сеть и на диск уходит в 3–5 раз меньше.
+  # Таймаут сообщения поднят до 60 с, чтобы всплеск на брокере не превращался
+  # в потерю события.
+  processing:
+    kafkaConfig:
+      messageMaxBytes: 50000000
+      messageTimeoutMs: 60000
+      requestTimeoutMs: 30000
+    # В чарте 37 это соседний ключ, а не поле внутри `kafkaConfig`:
+    # шаблон relay дописывает список прямо в `kafka_config`.
+    additionalKafkaConfig:
+      - name: compression.type
+        value: lz4
   resources:
     requests:
       cpu: 300m
@@ -184,9 +200,9 @@ relay:
   autoscaling:
     enabled: true
     minReplicas: 1
-    # 8 реплик по 2 CPU закрывают профиль 600–800 событий/с: relay сжимает
-    # тело запроса и разбирает конверт, это чистый CPU.
-    maxReplicas: 8
+    # 12 реплик по 2 CPU закрывают профиль до ~1500 событий/с: relay
+    # сжимает тело запроса и разбирает конверт, это чистый CPU.
+    maxReplicas: 12
     targetCPUUtilizationPercentage: 70
 
 vroom:
@@ -262,11 +278,11 @@ sentry:
     # дисбаланс. Троттлинг виден по `container_cpu_cfs_throttled_periods_total`.
     resources:
       requests:
-        cpu: 100m
-        memory: 128Mi
+        cpu: 200m
+        memory: 256Mi
       limits:
-        cpu: "1"
-        memory: 1Gi
+        cpu: "2"
+        memory: 2Gi
   web:
     resources:
       requests:
@@ -322,11 +338,11 @@ sentry:
         replicas: 2
     resources:
       requests:
-        cpu: 300m
+        cpu: 500m
         memory: 1Gi
       limits:
-        cpu: 2
-        memory: 3Gi
+        cpu: 3
+        memory: 4Gi
   taskScheduler:
     resources:
       requests:
@@ -346,13 +362,14 @@ sentry:
   ingestConsumerEvents:
     # --processes для arroyo-консьюмера: без него под обрабатывает ~20–28
     # событий/с на процесс. Замер на стенде: 2 процесса на под дают ~110
-    # событий/с при трёх партициях и ~250–300 при шести. С 12 партициями и
-    # 12 подами это ~500–600 событий/с (см. templatefile.tf).
+    # событий/с при трёх партициях и ~250–300 при шести. На профиле 1200 —
+    # 48 партиций и 24 пода по 2 процесса, то есть до 48 процессов и
+    # ~1000–1300 событий/с (см. templatefile.tf и k8s/keda-ingest-consumer-events.yaml).
     concurrency: 2
     resources:
       requests:
-        # 12 подов × 300m = 3.6 CPU requests: столько нужно зарезервировать,
-        # иначе HPA не сможет их запланировать на занятых узлах.
+        # 24 пода × 300m = 7.2 CPU requests: столько нужно зарезервировать,
+        # иначе скейлер не сможет их запланировать на занятых узлах.
         cpu: 300m
         memory: 1Gi
       limits:

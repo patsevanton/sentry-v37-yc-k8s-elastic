@@ -161,7 +161,7 @@ kubectl get crd | grep monitoring.coreos.com
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **41.4.0**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
+Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.0.1**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§11) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
@@ -283,7 +283,7 @@ Yandex Managed Kafka больше не используется: Kafka живё�
 
 | Файл | Что создаёт |
 |------|-------------|
-| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 20 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, ограниченное хранение (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию), Kafka Exporter |
+| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 100 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, ограниченное хранение (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию), Kafka Exporter |
 | `kafka-user.yaml` | `KafkaUser` `sentry` (SCRAM-SHA-512, ACL на все топики/группы) |
 | `kafka-pdb.yaml` | PodDisruptionBudget `minAvailable: 2` для брокеров и контроллеров |
 | `kafka-metrics-configmap.yaml` | Конфиг JMX Prometheus Exporter для брокеров |
@@ -321,7 +321,7 @@ kubectl -n kafka get pods
 
 В колонке `READY` должно быть `True`, `METADATA STATE` — `KRaft`. Тома Kafka создаются в `yc-network-ssd`.
 
-> **Хранение в Kafka ограничено.** Топики не хранятся неделю (дефолт Kafka): в `kafka.yaml` заданы `log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию и сегмент 128 MiB. Kafka — транзитный буфер перед ClickHouse, а демо-клиенты шлют события круглосуточно: без этих лимитов тома брокеров (20 GiB) переполнялись за ~17 часов, брокеры падали с `No space left on device`, и вместе с ними ложился весь ingest Sentry.
+> **Хранение в Kafka ограничено.** Топики не хранятся неделю (дефолт Kafka): в `kafka.yaml` заданы `log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию и сегмент 128 MiB. Kafka — транзитный буфер перед ClickHouse, а демо-клиенты шлют события круглосуточно: без этих лимитов тома брокеров переполнялись за ~17 часов, брокеры падали с `No space left on device`, и вместе с ними ложился весь ingest Sentry.
 
 4. Метрики Kafka в VictoriaMetrics (после §3):
 
@@ -427,7 +427,7 @@ helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 ```
 
-- **minReplicaCount:** 1, **maxReplicaCount:** 24 (равно числу партиций `ingest-events`)
+- **minReplicaCount:** 1, **maxReplicaCount:** 24 (48 партиций ÷ 2 процесса на под)
 - **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle (§7.1). Порог `5000`, activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
 - **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
@@ -444,7 +444,7 @@ kubectl apply -f k8s/keda-snuba-consumers.yaml
 kubectl apply -f k8s/keda-taskworker.yaml
 ```
 
-- **scaleTargetRef:** `sentry-taskworker-ingest`, **minReplicaCount:** 1, **maxReplicaCount:** 12
+- **scaleTargetRef:** `sentry-taskworker-ingest`, **minReplicaCount:** 1, **maxReplicaCount:** 30
 - **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="taskworker-ingest", topic="taskworker-ingest"}`, порог `5000` (столько событий бэклога на под), activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
 - В `values_sentry.yaml.tpl` у этого пула выключен HPA чарта (`taskWorker.workers[ingest].autoscaling.enabled: false`): HPA и KEDA на одном Deployment перетягивают `replicas`
@@ -884,12 +884,20 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
   --workers 8 --ramp 120 --transaction-ratio 0.1 \
   --s3-objects 5000 --s3-concurrency 32 --yes
 
-# Профиль под высокую нагрузку: 800 событий/с восемью шардами, 20 минут,
-# 15 % транзакций, ramp 3 минуты, 20000 объектов в прямом замере S3.
-./scripts/test-nodestore-perf.sh --rps 800 --duration 1200 --shards 8 \
-  --workers 16 --ramp 180 --transaction-ratio 0.15 \
-  --s3-objects 20000 --s3-concurrency 64 --yes
+# Профиль под высокую нагрузку: 1200 событий/с двенадцатью шардами,
+# 30 минут, 15 % транзакций, ramp 5 минут, 24 проекта (по DSN на партицию),
+# 30000 объектов в прямом замере S3.
+./scripts/test-nodestore-perf.sh --rps 1200 --duration 1800 --shards 12 \
+  --workers 16 --ramp 300 --transaction-ratio 0.15 --projects 24 \
+  --s3-objects 30000 --s3-concurrency 96 --yes
 ```
+
+Несколько DSN важнее, чем кажется. Sentry выбирает партицию топика `events`
+по ключу проекта, поэтому весь поток одного проекта уходит в одну партицию:
+48 партиций и 24 консьюмера не помогают, один брокер получает всю запись и
+его лог не успевает чиститься по retention. `--projects N` создаёт проекты
+`perf-1..perf-N` (скрипт `scripts/bootstrap-perf-projects.sh`) и раскладывает
+потоки по их DSN; `--dsns a,b,c` передаёт готовый список.
 
 Перед запуском скрипт проверяет, что в `sentry.conf.py` действительно `SENTRY_NODESTORE = "sentry_nodestore_s3...`", что есть ключи `NODESTORE_S3_*` и DSN (по умолчанию — Secret `demo-python/sentry-dsn-python`, создаётся `./scripts/deploy-demo.sh`). Если Sentry ещё на старом бэкенде, скрипт останавливается с подсказкой.
 
@@ -902,7 +910,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 Отчёт — `artifacts/nodestore-perf-<UTC>/report.md` плюс `loadgen.json` (сводка по всем шардам), `shard-*.json`, `s3bench.json` и сырые логи в `raw/`. В отчёте: фактический темп, objects/event, Kafka lag группы `ingest-consumer` до и после. Положительный результат — события приняты без 429, объектов на событие около 1–10 (точное значение зависит от типа событий), лаг не растёт, p99 `capture_event` в пределах секунд.
 
-Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--shards`, `--ramp`, `--transaction-ratio`, `--s3-objects`, `--s3-concurrency`, `--dsn`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
+Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--shards`, `--ramp`, `--transaction-ratio`, `--projects`, `--dsn`, `--dsns`, `--s3-objects`, `--s3-concurrency`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
 
 `--settle` (по умолчанию 60 с) — пауза после отправки перед подсчётом бакета и снятием Kafka lag: консьюмерам нужно время, чтобы дописать хвост событий в nodestore.
 
@@ -972,18 +980,19 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
   под на 2 CPU обрабатывает ~20 событий/с, четыре пода дают ~85 событий/с.
   Пока этот пул меньше потока, события копятся в `taskworker-ingest`, а не в
   `ingest-events`, и `objects/event` в отчёте падает. Теперь реплики этого
-  пула считает KEDA по лагу топика (`k8s/keda-taskworker.yaml`, до 12 подов),
+  пула считает KEDA по лагу топика (`k8s/keda-taskworker.yaml`, до 30 подов),
   а не HPA чарта по CPU: `taskWorker.workers[ingest].autoscaling.enabled:
   false`. Замер ~20 событий/с на под снят при четырёх подах и мог быть
   ограничен сверху диспетчером `sentry-taskbroker-ingest` (500m CPU, SQLite,
   один писатель) — поэтому лимит брокера поднят до 1 CPU, и при разборе
   нового потолка первым делом смотрите его троттлинг.
-- Партиции — жёсткий потолок параллелизма, а не только числа подов: под не
-  обрабатывает больше партиций, чем у него процессов, поэтому
-  `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` держите равным
-  `numPartitions` в `templatefile.tf` (сейчас 24). Замер группы при 24 подах
-  и `concurrency: 2` показал 26 членов: процессы внутри пода делят одно
-  членство, и каждый под получает по партиции.
+- Партиции — жёсткий потолок параллелизма, а не только числа подов. Один
+  под с `--processes 2` — это одно членство в группе: партиции, попавшие
+  членству, делятся между двумя процессами пода. Поэтому подов нужно вдвое
+  меньше числа партиций: `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml`
+  держите равным `numPartitions / concurrency` (сейчас 48 / 2 = 24). При 48
+  подах каждый под получал одну партицию, второй процесс простаивал, а группа
+  вдвое чаще ребалансировалась и держала вдвое больше соединений с брокерами.
 - Партиции не лечат пул воркеров задач: `numPartitions` в `templatefile.tf`
   — одно значение на все топики чарта (`ingest-events`, `events`,
   `transactions`, `taskworker-*`, outcomes и остальные), так что рост до 48
@@ -1024,19 +1033,29 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 #### 12.2. Профиль под высокие нагрузки
 
+Профиль 1200 поднят над предыдущим профилем 800 событий/с: узлы A/D
+крупнее (16 vCPU / 64 GiB), партиций вдвое больше (48), пул ingest-воркеров
+вырос с 12 до 30 подов, брокеры Kafka получили больше CPU и диск 100 GiB.
+
+Бюджет дисков пришлось пересчитать: квота `network-ssd` — около 340 GiB в
+зонах A и D и 256 GiB в E, а на зону приходятся ещё Kafka (100 GiB), ClickHouse
+(40 GiB), Keeper (10 GiB) и контроллер Kafka (10 GiB). Поэтому диск узла
+уменьшен с 65 до 50 GiB: три узла в A/D (с запасом на autoscale) укладываются
+в квоту вместе с томами.
+
 Что изменено относительно «лабораторного» профиля:
 
-| Узел | Было | Стало |
+| Узел | Профиль 800 | Профиль 1200 |
 |---|---|---|
-| Node group | 4 vCPU / 20 GiB, 1–3 узла | 8 vCPU / 32 GiB, 1–3 узла в A/D (старт 2) и 1 в E |
-| Kafka | 6 партиций, брокер 1 CPU / 2 GiB, том 10 GiB | 24 партиции, брокер 2 CPU / 4 GiB (лимит 4 / 12 GiB), том 64 GiB, контроллеры 500m / 1 GiB (лимит 2 / 3 GiB) |
-| ingest-consumer | 2 процесса, лимит 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU |
-| relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 8 |
-| taskWorker | 1 реплика | `ingest` — до 12 реплик по лагу (KEDA), остальные три пула — 1–4 по CPU (HPA чарта) |
-| snuba consumers | 1 реплика × 1 процесс | 1–8 реплик по лагу (KEDA), rust-consumer без `--processes` |
-| Redis | 3 GiB, AOF, в кластере | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 2 хоста в A и D, persistence off, `ALLKEYS_LRU` |
-| PostgreSQL | `s2.micro` (2 vCPU / 8 GiB) | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 2 хоста в A и D |
-| ClickHouse | без resources | requests 2 CPU / 8 GiB, limits 4 / 12 GiB, том 30 GiB |
+| Node group | 8 vCPU / 32 GiB, 1–3 узла в A/D и 1 в E, диск 65 GiB | 16 vCPU / 64 GiB, 1–3 узла в A/D (старт 2) и 1 × 8 vCPU / 32 GiB в E, диск 50 GiB |
+| Kafka | 24 партиции, брокер 2 CPU / 4 GiB (лимит 4 / 12 GiB), том 64 GiB, контроллеры 500m / 1 GiB (лимит 2 / 3 GiB) | 48 партиций, брокер requests 2 CPU / 8 GiB (лимит 8 / 20 GiB), том 100 GiB, контроллеры 1 CPU / 2 GiB (лимит 2 / 4 GiB) |
+| ingest-consumer | до 24 подов × 2 процесса, 300m / 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU (48 партиций / 2) |
+| relay | HPA до 8 | HPA до 12 |
+| taskWorker | `ingest` — до 12 реплик по лагу (KEDA), requests 300m, лимит 2 CPU / 3 GiB | `ingest` — до 30 реплик по лагу (KEDA), requests 500m, лимит 3 CPU / 4 GiB |
+| snuba consumers | 1–8 реплик по лагу (KEDA) | 1–12 реплик по лагу (KEDA) |
+| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 2 хоста в A и D, persistence off, `ALLKEYS_LRU` | без изменений |
+| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 2 хоста в A и D | без изменений |
+| ClickHouse | requests 2 CPU / 8 GiB, limits 4 / 12 GiB, том 30 GiB | requests 2 CPU / 8 GiB, limits 8 / 24 GiB, том 40 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
 
@@ -1048,16 +1067,148 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
   потому что воркер задачи из Kafka не читает — их отдаёт taskbroker по gRPC,
   и лаг `ingest-events` про этот участок ничего не говорит.
 
-Куда расти дальше, если ~700 событий/с мало:
+#### 12.3. Результаты профиля 1200
 
-- пул `sentry-taskworker-ingest` теперь растёт сам по лагу топика
-  `taskworker-ingest` (KEDA, до 12 подов) — это первый рычаг и он уже
-  включён. Дальше упирается не в число подов, а в CPU: 12 × лимит 2 CPU —
-  это 24 vCPU при 5 узлах по 8 vCPU, а Kafka и ClickHouse должны остаться
-  с запасом. Следующий шаг — узлы крупнее или больше узлов, а не
-  `maxReplicaCount`;
+Прогон 1200 событий/с: 1800 с, 12 шардов по 16 потоков, ramp 300 с, 15 %
+транзакций, события 12 КиБ, отдельно прямой замер S3 (30 000 объектов,
+concurrency 96).
+
+| Метрика | Значение |
+|---|---|
+| Цель / факт | 1200 / **1106 событий/с** (92.2 % плана) |
+| Принято relay | 1 991 340 из 2 160 000 |
+| Ошибки отправки / ответы 429 | 0 / 0 |
+| `capture_event` p50 / p99 / p99.9 | 0.77 / 3.7 / 11.91 мс |
+| Kafka lag `ingest-consumer` | 26 → 627 460 |
+| Рестарты контейнеров за прогон | 44 |
+| Прирост бакета | +290 315 объектов, +2.28 ГБ |
+| objects/event | 0.146 (≈ 7.8 КиБ на объект) |
+| S3 PUT / GET | 323.6 / 396.2 ops/s, p99 663 / 434 мс, 0 ошибок |
+
+Генератор отработал ровно: все 12 шардов дали одинаковые 165 945 событий
+(92.18 события/с на шард), то есть недобор до 1200 — это общий предел
+приёма relay, а не медленный шард. Relay принял всё, что ему отправили: 0
+отказов и 0 ответов 429.
+
+Дальше конвейер не разошёлся:
+
+- lag `ingest-consumer` вырос до 627 тыс. и за прогон не разошёлся;
+- 27 контейнеров `ingest-consumer-events` упали с `Error(1)`:
+  `sentry.ingest.consumer.processors.Retriable: KafkaError{code=_MSG_TIMED_OUT,val=-192,
+  "Local: Message timed out"}`, поднятое из `arroyo run_task_with_multiprocessing.py`;
+  ещё 5+5+4 рестарта — `post-process-forwarder-*`,
+  `ingest-consumer-transactions`, 3 — `process-spans`;
+- продюсеры писали `Timed out ProduceRequest in flight (after 1000ms)` в
+  broker-0/broker-1, брокеры — `Unexpected Kafka request of type METADATA
+  during SASL handshake`, а ISR топика `events-43` схлопывался до одного
+  брокера (`NotEnoughReplicasException ... min.isr 2`).
+
+Причина — не CPU брокеров (request-handler idle 96–97 %) и не сеть
+(дропов и conntrack-переполнения нет), а **горячая партиция**: Sentry кладёт
+событие в партицию топика `events` по ключу проекта, поэтому один DSN — это
+одна партиция. Весь поток шёл в `events-43`: её лог на брокере-2 вырос до
+13.6 ГиБ, `log.retention.bytes=512Mi` не успевал удалять сегменты, брокер
+переставал успевать отдавать фетчи и реплицировать, ISR схлопывался, а
+продюсеры получали таймауты. 48 партиций и 24 консьюмера при одном активном
+проекте не дают ничего.
+
+Что исправлено по итогам прогона:
+
+- генератор умеет несколько DSN (`--projects N` создаёт проекты `perf-1..N`
+  и раскладывает потоки по ним, `--dsns` — свой список): поток расходится по
+  партициям, а не упирается в одну;
+- брокеры: `num.network.threads` 3→12, `num.io.threads` 8→16,
+  `num.replica.fetchers` 1→4, `queued.max.requests` 100→1000
+  (`k8s/strimzi/kafka.yaml`);
+- relay сжимает батчи в Kafka (`compression.type=lz4`,
+  `message.timeout.ms=60000`) — меньше байт на партицию и реже таймауты;
+- `maxReplicaCount` у `ingest-consumer-events` приведён к
+  `numPartitions / concurrency` = 24.
+
+Отдельно про зону E: узел `ru-central1-e` — 8 vCPU / 32 GiB, и на нём
+одновременно живут брокер Kafka, реплика ClickHouse, Keeper и часть
+консьюмеров. К концу прогона он был на 81 % памяти. Это структурный
+перекос: брокеры и ClickHouse разведены по зонам 1/1/1, а у зоны E вдвое
+меньше ресурсов, чем у A/D. Профиль 1200 рассчитан на то, что тяжёлые
+компоненты останутся в A/D, а E несёт только треть реплик; если зона E
+кончится первой — её надо поднимать до 16 vCPU / 64 GiB или убирать из
+раскладки Kafka/ClickHouse.
+
+#### 12.4. Контрольный прогон с несколькими проектами
+
+После исправлений — 900 событий/с, 420 с, 12 шардов, 24 проекта (24 DSN),
+ramp 120 с, 15 % транзакций.
+
+| Метрика | Прогон 1200 (один проект) | Контрольный (24 проекта) |
+|---|---|---|
+| Факт | 1106 событий/с | 779 событий/с |
+| Ошибки отправки / 429 | 0 / 0 | 0 / 0 |
+| `capture_event` p99 | 3.7 мс | 0.8 мс |
+| Kafka lag | 26 → 627 460 | 118 497 → 332 312 |
+| `Timed out ProduceRequest` на брокерах | десятки в минуту | **0** |
+| ISR `events-43` | схлопывался | только остатки прогона 1200 |
+| Рестарты контейнеров | 44 (`_MSG_TIMED_OUT`) | 28 (`multiprocessing.TimeoutError`) |
+
+Что подтвердилось:
+
+- **Брокерная часть исправлена.** Ни одного `Timed out ProduceRequest` за
+  прогон, ни одного `_MSG_TIMED_OUT` у продюсеров. `NotEnoughReplicas` и
+  `Shrinking ISR` остались только на `events-43` — это 8 ГиБ данных первого
+  прогона, которые retention дописывает/удаляет до сих пор; новый поток туда
+  больше не идёт.
+- **Поток разошёлся по партициям.** 24 проекта дали 24 DSN и разные партиции
+  `events` вместо одной.
+- relay принял 779 из 900 событий/с (86.5 % плана) с 0 отказов; недобор — это
+  окно ramp и старт с холодной группы.
+
+Что осталось и почему 1200/с не доходит до nodestore:
+
+- ingest-consumer вычитывает ~270 событий/с, поэтому lag вырос на 214 тыс. за
+  7 минут. Каждое событие — синхронный PUT в S3-nodestore, а его латентность
+  на этом стенде 273 мс (p50, прямой замер: 323 PUT/s при concurrency 96).
+  Поток записи упирается в произведение «число процессов × 1/латентность»:
+  24 пода × 2 процесса / 0.273 с ≈ **176 событий/с**, с батчингом и
+  повторами — около 270;
+- 28 рестартов `ingest-consumer-events` с `multiprocessing.TimeoutError:
+  Waited on process pool for 180 seconds giving up` — пул не успевает
+  досдать результаты при ребалансе, а ребаланс запускает следующий рестарт.
+  Это следствие той же медленной записи, а не Kafka;
+- партиций 48, но это не помогает: полезных процессов ровно столько же,
+  сколько подов × concurrency, и каждый ждёт S3. Партиции выше 48 не поднимут
+  запись в nodestore.
+
+Отсюда правило ёмкости для этого стенда: **событий/с ≈ поды × процессы /
+латентность PUT**. Чтобы честно принять 1200 событий/с при 273 мс, нужно
+около 330 одновременных записей: это 165 подов по 2 процесса или 8–16
+процессов на под с памятью 4–6 ГиБ (процесс Sentry занимает ~400 МиБ). Ни то,
+ни другое на трёх узлах не помещается, поэтому дальше — только снижать
+латентность S3 (ближе бакет/эндпоинт, асинхронная запись, батчинг объектов)
+или мерить relay-профиль отдельно от end-to-end.
+
+Куда расти дальше, если измеренного потолка мало:
+
+- **латентность nodestore — главный рычаг.** End-to-end поток считайте как
+  `поды × процессы / латентность PUT`: при 273 мс на запись 48 процессов
+  дают ~176 событий/с. Помогает не число партиций, а больше одновременных
+  записей (процессы/поды с запасом памяти) или меньшая латентность S3;
+- пул `sentry-taskworker-ingest` растёт сам по лагу топика
+  `taskworker-ingest` (KEDA, до 30 подов) — это первый рычаг и он уже
+  включён. Дальше упирается не в число подов, а в диспетчер
+  `sentry-taskbroker-ingest`: он один, пишет в SQLite и раздаёт задачи по
+  gRPC. Проверяйте его троттлинг (`container_cpu_cfs_throttled_periods_total`)
+  раньше, чем поднимать `maxReplicaCount`;
 - больше партиций `ingest-events` (и пропорционально `maxReplicaCount`):
   параллелизм консьюмера ограничен числом партиций, а не размером узлов;
+- распределять поток по проектам: партиция топика `events` выбирается по
+  ключу проекта, поэтому один высоконагруженный проект — это одна партиция и
+  один брокер-лидер. Для реальной инсталляции с одним шумным проектом
+  поможет собственный ключ партиционирования или разделение проекта на
+  несколько, а не наращивание партиций;
+- `log.retention` должен заведомо покрывать худший лаг: если retention
+  удалит сегменты ниже закоммиченного офсета, консьюмер на `auto.offset.reset=error`
+  падает с `Offset out of range` и уходит в `CrashLoopBackOff`. После
+  аварии с горячей партицией `events-43` это и случилось; запас по retention
+  (или алерт на лаг) дешевле ручного сброса офсетов;
 - ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две
   реплики лишь дублируют запись;
 - пресет Managed Valkey выше `hm3-c4-m16`, если упрётся буфер relay;
