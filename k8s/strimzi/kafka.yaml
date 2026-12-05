@@ -43,13 +43,13 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 500m
-      memory: 1Gi
+      cpu: "1"
+      memory: 2Gi
     limits:
       # Контроллеры держат метаданные групп: на 48 членах группы и частых
       # ребалансах одного CPU мало, координатор переставал успевать.
       cpu: "2"
-      memory: 3Gi
+      memory: 4Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
@@ -79,27 +79,29 @@ spec:
     volumes:
       - id: 0
         type: persistent-claim
-        # 64 GiB вместо 20 GiB: на прогоне 800 событий/с том 20 GiB заполнялся
-        # за час (19.4 GiB из 20, по ~420 МиБ на партицию ingest-events при
-        # log.retention.bytes=512Mi), после чего брокеры падали в
+        # 100 GiB вместо 20 GiB: на прогоне 800 событий/с том 20 GiB
+        # заполнялся за час (19.4 GiB из 20), после чего брокеры падали в
         # CrashLoopBackOff с `No space left on device` в FileQuorumStateStore,
         # а продюсеры — с `Timed out ProduceRequest`. Ёмкость считайте так:
-        # тема с 24 партициями и retention.bytes=512Mi занимает до 4 GiB на
-        # брокере (8 партиций на брокер), а тем в пайплайне полтора десятка.
-        size: 64Gi
+        # тема с 48 партициями и retention.bytes=512Mi занимает до 8 GiB на
+        # брокере (16 партиций на брокер), а тем в пайплайне полтора десятка.
+        size: 100Gi
         class: yc-network-ssd
         kraftMetadata: shared
   resources:
     requests:
+      # Брокеры разложены по зонам 1/1/1, а узел зоны E — 8 vCPU. Запрос
+      # 4 CPU на брокера не оставлял места остальным подам зоны E, поэтому
+      # requests прижаты к 2 CPU, а запас на нагрузку даёт limit 8 CPU.
       cpu: "2"
-      memory: 4Gi
+      memory: 8Gi
     limits:
       # Брокер с RF=3 и acks=all пишет каждое событие трижды, поэтому CPU
       # уходит на репликацию. На прогоне 800 событий/с RSS брокера доходил до
       # 7.6 GiB при лимите 8 GiB, а продюсеры ловили `Timed out ProduceRequest
       # in flight`: у брокера не оставалось запаса под page cache и GC.
-      cpu: "4"
-      memory: 12Gi
+      cpu: "8"
+      memory: 20Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
@@ -139,8 +141,22 @@ spec:
       # поэтому replica.fetch.max.bytes должен быть не меньше.
       replica.fetch.max.bytes: 67108864
       message.max.bytes: 52000000
-      num.network.threads: 6
-      num.io.threads: 8
+      # Прогон 1200 событий/с упёрся не в CPU брокеров (idle request handler
+      # 96 %), а в сетевые потоки: сотни консьюмеров и продюсеров рвут и
+      # переоткрывают соединения, каждое соединение проходит дорогой
+      # SCRAM-SHA-512 handshake, и в логах брокера видно
+      # `Unexpected Kafka request of type METADATA during SASL handshake` и
+      # `Timed out ProduceRequest in flight (after 1000ms)`. 6 сетевых и 8 io
+      # потоков на такое число клиентов мало.
+      num.network.threads: 12
+      num.io.threads: 16
+      # Репликация: по умолчанию один поток-fetcher на брокер не успевал
+      # вычитывать 48 партиций трёх топиков, ISR схлопывался до одного
+      # брокера, и продюсеры получали NOT_ENOUGH_REPLICAS.
+      num.replica.fetchers: 4
+      # Очередь запросов по умолчанию 500: при шторме переподключений она
+      # переполняется и запросы отбрасываются.
+      queued.max.requests: 1000
       socket.send.buffer.bytes: 1048576
       socket.receive.buffer.bytes: 1048576
     metricsConfig:

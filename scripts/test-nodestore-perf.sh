@@ -14,7 +14,12 @@
 #   6. пишет report.md и сырые логи в artifacts/nodestore-perf-<время>/.
 #
 # Тест не меняет конфигурацию Sentry. События идут в проект demo-python (или
-# DSN из --dsn) и остаются в бакете до истечения lifecycle.
+# DSN из --dsn/--dsns) и остаются в бакете до истечения lifecycle.
+#
+# Важно про партиции: Sentry кладёт событие в партицию `events` по ключу
+# проекта, поэтому один DSN — это одна партиция. Для профилей от сотен
+# событий/с задавайте несколько проектов (`--projects 12`), иначе весь поток
+# уходит в один брокер и замер показывает потолок одной партиции.
 #
 # Требования: kubectl с контекстом стенда, jq, curl. Образы Job'ов
 # (python:3.12-slim) качаются из интернета, пакеты ставятся при старте.
@@ -24,12 +29,14 @@
 #   ./scripts/test-nodestore-perf.sh --rps 50 --duration 600 --yes
 #   ./scripts/test-nodestore-perf.sh --rps 300 --duration 900 --shards 4 \
 #     --workers 8 --ramp 120 --transaction-ratio 0.1 \
-#     --s3-objects 5000 --s3-concurrency 32 --yes
+#     --projects 12 --s3-objects 5000 --s3-concurrency 32 --yes
 #   ./scripts/test-nodestore-perf.sh --skip-s3bench --no-bucket-stat --yes
 #
 # Переменные:
 #   SENTRY_NAMESPACE             — namespace Sentry (по умолчанию sentry)
 #   SENTRY_DSN_PERF              — DSN для нагрузки (иначе Secret demo-python)
+#   SENTRY_DSNS_PERF             — несколько DSN через запятую (перекрывает
+#                                  SENTRY_DSN_PERF и --dsn)
 #   S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY — ключи (иначе значение из Secret)
 #   NODESTORE_PERF_ARTIFACTS_DIR — каталог отчётов (по умолчанию artifacts)
 set -euo pipefail
@@ -53,6 +60,8 @@ STAT_BUCKET=true
 ASSUME_YES=false
 KEEP=false
 DSN="${SENTRY_DSN_PERF:-}"
+DSNS="${SENTRY_DSNS_PERF:-}"
+PROJECTS=0
 ARTIFACTS_ROOT="${NODESTORE_PERF_ARTIFACTS_DIR:-artifacts}"
 
 usage() {
@@ -86,6 +95,8 @@ while [[ $# -gt 0 ]]; do
     --s3-objects) S3_OBJECTS="${2:-}"; shift 2 ;;
     --s3-concurrency) S3_CONCURRENCY="${2:-}"; shift 2 ;;
     --dsn) DSN="${2:-}"; shift 2 ;;
+    --dsns) DSNS="${2:-}"; shift 2 ;;
+    --projects) PROJECTS="${2:-}"; shift 2 ;;
     --skip-s3bench) RUN_S3BENCH=false; shift ;;
     --no-bucket-stat) STAT_BUCKET=false; shift ;;
     --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
@@ -140,11 +151,26 @@ fi
   || die "нет ключей nodestore S3: задайте S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY
 или проверьте Secret sentry-sentry-env (ключи рендерит чарт из values)."
 
-if [[ -z "$DSN" ]]; then
+# Несколько проектов: один DSN — одна партиция `events`, поэтому для
+# серьёзных профилей нужен список DSN. `--projects N` создаёт perf-1..perf-N
+# и берёт их DSN автоматически.
+if [[ -z "$DSNS" && "$PROJECTS" -gt 0 ]]; then
+  [[ "$PROJECTS" =~ ^[0-9]+$ && "$PROJECTS" -ge 1 ]] \
+    || die "--projects должен быть целым числом >= 1"
+  SENTRY_URL_IN="${SENTRY_URL:-$(terraform output -raw sentry_url 2>/dev/null || true)}"
+  [[ -n "$SENTRY_URL_IN" ]] || die "--projects требует SENTRY_URL (или terraform output sentry_url)"
+  SENTRY_URL="${SENTRY_URL_IN%/}" \
+    bash scripts/bootstrap-perf-projects.sh "$PROJECTS" >/tmp/opencode/perf-dsns.txt \
+    || die "не удалось создать perf-проекты"
+  DSNS="$(paste -sd, /tmp/opencode/perf-dsns.txt)"
+fi
+
+if [[ -z "$DSNS" && -z "$DSN" ]]; then
   DSN="$(kubectl -n demo-python get secret sentry-dsn-python \
     -o jsonpath='{.data.dsn}' 2>/dev/null | base64 -d || true)"
 fi
-[[ -n "$DSN" ]] || die "нет DSN: задайте --dsn или разверните демо-клиенты (./scripts/deploy-demo.sh)"
+[[ -n "$DSNS" || -n "$DSN" ]] \
+  || die "нет DSN: задайте --dsn/--dsns, --projects или разверните демо-клиенты (./scripts/deploy-demo.sh)"
 
 if [[ "$ASSUME_YES" != true ]]; then
   echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${SHARDS} шард(ов) по ${WORKERS} потоков, ${EVENT_BYTES} байт на событие)."
@@ -166,6 +192,11 @@ kubectl config view --minify >"${RUN_DIR}/raw/kube-context.txt" 2>&1 || true
   echo "warmup=${WARMUP}"
   echo "settle=${SETTLE}"
   echo "workers=${WORKERS}"
+  if [[ -n "$DSNS" ]]; then
+    echo "projects=$(tr ',' '\n' <<<"$DSNS" | grep -c . || true)"
+  else
+    echo "projects=1"
+  fi
   echo "event_bytes=${EVENT_BYTES}"
   echo "shards=${SHARDS}"
   echo "ramp=${RAMP}"
@@ -241,6 +272,7 @@ kubectl apply -f k8s/nodestore-perf/configmap.yaml >/dev/null
 
 kubectl -n "$NAMESPACE" create secret generic nodestore-perf-env \
   --from-literal=SENTRY_DSN="$DSN" \
+  --from-literal=SENTRY_DSNS="$DSNS" \
   --from-literal=S3_BUCKET="$bucket" \
   --from-literal=S3_ENDPOINT="https://storage.yandexcloud.net" \
   --from-literal=S3_REGION="ru-central1" \

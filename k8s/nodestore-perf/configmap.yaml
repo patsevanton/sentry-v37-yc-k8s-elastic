@@ -65,9 +65,21 @@ data:
     TRANSACTION_RATIO = min(1.0, max(0.0, env_float("TRANSACTION_RATIO", 0.0)))
     REPORT_PATH = os.getenv("REPORT_PATH", "/tmp/loadgen-report.json")
 
-    DSN = os.environ.get("SENTRY_DSN", "").strip()
-    if not DSN:
-        print("ERROR: SENTRY_DSN is not set", file=sys.stderr)
+    # Список DSN, по одному на проект. Sentry пишет событие в партицию
+    # топика `events` по ключу проекта, поэтому один DSN — это одна партиция:
+    # 48 партиций и 48 консьюмеров не дают ничего, весь поток уходит в один
+    # брокер, его лог растёт на ~13 ГиБ в час, retention не успевает удалять
+    # сегменты, ISR схлопывается и продюсеры получают таймауты. Несколько
+    # проектов распределяют поток по партициям.
+    DSN_LIST = [
+        item.strip()
+        for item in os.environ.get(
+            "SENTRY_DSNS", os.environ.get("SENTRY_DSN", "")
+        ).replace(",", " ").split()
+        if item.strip()
+    ]
+    if not DSN_LIST:
+        print("ERROR: SENTRY_DSNS or SENTRY_DSN is not set", file=sys.stderr)
         sys.exit(2)
 
     # Один пул на процесс: генерировать EVENT_BYTES на каждое событие дорого
@@ -218,12 +230,16 @@ data:
     # может занять минуты, и прогрев не должен начаться до него.
     measure_start = 0.0
     stop_at = 0.0
+    # Клиенты создаются в main(): по одному на DSN, поток берёт свой по
+    # номеру. Так события разных потоков уходят в разные проекты и партиции.
+    clients: list = []
 
 
     def worker(worker_id: int) -> None:
         # Индексы не пересекаются между шардами: каждый генерирует свою
         # последовательность событий.
         index = SHARD_INDEX + worker_id * SHARD_COUNT
+        client = clients[(SHARD_INDEX * WORKERS + worker_id) % len(clients)]
         local_submitted = 0
         local_errors = 0
         local_transactions = 0
@@ -260,7 +276,7 @@ data:
             started = time.perf_counter()
             try:
                 payload = make_transaction(index) if is_transaction else make_event(index)
-                event_id = sentry_sdk.capture_event(payload)
+                event_id = client.capture_event(payload)
             except Exception as exc:
                 local_errors += 1
                 print(f"capture error: {exc}", file=sys.stderr)
@@ -294,13 +310,10 @@ data:
     def main() -> None:
         global measure_start, stop_at
 
-        sentry_sdk.init(
-            dsn=DSN,
-            traces_sample_rate=0.0,
-            max_breadcrumbs=0,
-            send_default_pii=False,
-            default_integrations=False,
-            shutdown_timeout=120,
+        clients.extend(
+            sentry_sdk.Client(dsn=dsn, default_integrations=False,
+                              shutdown_timeout=120)
+            for dsn in DSN_LIST
         )
 
         before = bucket_stat()
@@ -320,7 +333,8 @@ data:
         measured_elapsed = time.monotonic() - measure_start
 
         flush_started = time.monotonic()
-        sentry_sdk.flush(timeout=120)
+        for client in clients:
+            client.flush(timeout=120)
         flush_seconds = time.monotonic() - flush_started
 
         # Даём консьюмерам дописать хвост в nodestore, иначе objects/event
@@ -361,6 +375,7 @@ data:
             "ramp_seconds": RAMP,
             "settle_seconds": SETTLE,
             "workers": WORKERS,
+            "dsn_count": len(DSN_LIST),
             "transaction_ratio": TRANSACTION_RATIO,
             "event_bytes": EVENT_BYTES,
             "elapsed_seconds": round(elapsed, 1),

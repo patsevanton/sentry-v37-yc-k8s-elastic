@@ -45,11 +45,13 @@ spec:
               # может выесть узел; при вытеснении теряется кэш запросов.
               resources:
                 requests:
+                  # Как и у Kafka: реплика одна на зону, узел зоны E — 8 vCPU,
+                  # поэтому requests умеренные, а потолок задают limits.
                   cpu: "2"
                   memory: 8Gi
                 limits:
-                  cpu: "4"
-                  memory: 12Gi
+                  cpu: "8"
+                  memory: 24Gi
           # 1/1/1 по зонам: при отказе зоны остаются две реплики из трёх,
           # а не две в одной зоне рядом с одной живой. Ограничение жёсткое
           # (DoNotSchedule), как в стендах Redis/Valkey и PostgreSQL: мягкий
@@ -78,7 +80,7 @@ spec:
           storageClassName: yc-network-ssd
           resources:
             requests:
-              storage: 30Gi
+              storage: 40Gi
   defaults:
     replicasUseFQDN: "true"
     templates:
