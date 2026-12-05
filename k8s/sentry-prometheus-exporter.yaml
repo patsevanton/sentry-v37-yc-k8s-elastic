@@ -1,6 +1,8 @@
 # Дополнение к установке Sentry из README §4 (namespace sentry, сервис sentry-web).
 # Экспортёр: https://github.com/italux/sentry-prometheus-exporter
 # Нужен Secret sentry-auth-token (ключ token) — см. README §7.
+# Необязательный ConfigMap sentry-exporter-config (ключ projects) ограничивает
+# список опрашиваемых проектов, см. README §7.
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -27,14 +29,18 @@ spec:
             allowPrivilegeEscalation: false
           resources:
             requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              cpu: 250m
+              cpu: 200m
               memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
           env:
             - name: GUNICORN_CMD_ARGS
-              value: "--timeout 300"
+              # Один воркер: каждый воркер собирает метрики сам и ходит в API Sentry,
+              # четыре воркера дают четыре параллельных обхода всех проектов.
+              # Таймаут больше scrapeTimeout: сбор на стенде с десятками проектов
+              # занимает минуты, иначе gunicorn убивает воркер на середине.
+              value: "--timeout 900 --graceful-timeout 60 --workers 1 --threads 1"
             - name: SENTRY_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -43,6 +49,18 @@ spec:
             # Slug организации из UI: /organizations/<slug>/
             - name: SENTRY_EXPORTER_ORG
               value: "sentry"
+            # Список проектов через запятую. Пусто/нет ключа — экспортёр обходит
+            # все проекты организации. Обход стоит один запрос в API Sentry на
+            # каждый проект, окружение и окно issue, плюс отдельный запрос на
+            # КАЖДЫЙ открытый issue (current-release). На стенде с десятками
+            # проектов сбор метрик уходит в минуты, поэтому список стоит
+            # ограничить теми проектами, которые реально смотрят в Grafana.
+            - name: SENTRY_EXPORTER_PROJECTS
+              valueFrom:
+                configMapKeyRef:
+                  name: sentry-exporter-config
+                  key: projects
+                  optional: true
             - name: SENTRY_BASE_URL
               value: "http://sentry-web.sentry.svc.cluster.local:9000/api/0/"
             - name: SENTRY_SCRAPE_RATE_LIMIT_METRICS
