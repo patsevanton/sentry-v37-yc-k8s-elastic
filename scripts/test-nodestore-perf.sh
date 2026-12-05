@@ -31,6 +31,8 @@
 #     --workers 8 --ramp 120 --transaction-ratio 0.1 \
 #     --projects 12 --s3-objects 5000 --s3-concurrency 32 --yes
 #   ./scripts/test-nodestore-perf.sh --skip-s3bench --no-bucket-stat --yes
+#   ./scripts/test-nodestore-perf.sh --rps 900 --duration 420 --shards 12 \
+#     --dsns "$(paste -sd, dsns.txt)" --note "compression=zstd" --yes
 #
 # Переменные:
 #   SENTRY_NAMESPACE             — namespace Sentry (по умолчанию sentry)
@@ -62,6 +64,7 @@ KEEP=false
 DSN="${SENTRY_DSN_PERF:-}"
 DSNS="${SENTRY_DSNS_PERF:-}"
 PROJECTS=0
+NOTE=""
 ARTIFACTS_ROOT="${NODESTORE_PERF_ARTIFACTS_DIR:-artifacts}"
 
 usage() {
@@ -97,6 +100,7 @@ while [[ $# -gt 0 ]]; do
     --dsn) DSN="${2:-}"; shift 2 ;;
     --dsns) DSNS="${2:-}"; shift 2 ;;
     --projects) PROJECTS="${2:-}"; shift 2 ;;
+    --note) NOTE="${2:-}"; shift 2 ;;
     --skip-s3bench) RUN_S3BENCH=false; shift ;;
     --no-bucket-stat) STAT_BUCKET=false; shift ;;
     --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
@@ -431,6 +435,9 @@ fi
   echo "- Namespace: \`${NAMESPACE}\`, бакет: \`${bucket}\`"
   echo "- Цель: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с, ramp ${RAMP} с, ${EVENT_BYTES} байт/событие"
   echo "- Генераторы: ${SHARDS} шард(ов) по ${WORKERS} потоков, транзакций в потоке: ${TRANSACTION_RATIO}"
+  if [[ -n "${NOTE}" ]]; then
+    echo "- Заметка: ${NOTE}"
+  fi
   echo
   echo "## События через Sentry"
   echo

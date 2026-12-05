@@ -24,7 +24,7 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB: профиль одинаковый во всех трёх зонах, чтобы зона E не была перекосом (на ней живут брокер Kafka, реплика ClickHouse и Keeper). Autoscale 1–3 узла в A и D (старт 2), в E ровно один узел. Узлы preemptible: стенд живёт часами, а не сутками. Квоты A/D — 96 vCPU и 256 GiB; в зоне E под этот узел нужна квота 16 vCPU (было 8).
+- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB: профиль одинаковый во всех трёх зонах, чтобы зона E не была перекосом (на ней живут брокер Kafka, реплика ClickHouse и Keeper). Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible: стенд живёт часами, а не сутками. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper).
 - Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
 - Тома Sentry (taskbroker) и Grafana тоже в `yc-network-ssd`: класс задан явно в `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`, иначе они уходят на дефолтный `yc-network-hdd` и встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), два хоста в A и D.
@@ -910,7 +910,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 Отчёт — `artifacts/nodestore-perf-<UTC>/report.md` плюс `loadgen.json` (сводка по всем шардам), `shard-*.json`, `s3bench.json` и сырые логи в `raw/`. В отчёте: фактический темп, objects/event, Kafka lag группы `ingest-consumer` до и после. Положительный результат — события приняты без 429, объектов на событие около 1–10 (точное значение зависит от типа событий), лаг не растёт, p99 `capture_event` в пределах секунд.
 
-Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--shards`, `--ramp`, `--transaction-ratio`, `--projects`, `--dsn`, `--dsns`, `--s3-objects`, `--s3-concurrency`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`.
+Флаги: `--rps`, `--duration`, `--warmup`, `--settle`, `--workers`, `--event-bytes`, `--shards`, `--ramp`, `--transaction-ratio`, `--projects`, `--dsn`, `--dsns`, `--note`, `--s3-objects`, `--s3-concurrency`, `--skip-s3bench`, `--no-bucket-stat`, `--artifacts-dir`, `--keep`, `--yes`. `--note` пишет метку в `report.md` (например, какая компрессия включена) — удобно для A/B.
 
 `--settle` (по умолчанию 60 с) — пауза после отправки перед подсчётом бакета и снятием Kafka lag: консьюмерам нужно время, чтобы дописать хвост событий в nodestore.
 
@@ -1033,21 +1033,24 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 #### 12.2. Профиль под высокие нагрузки
 
-Профиль 1200 поднят над предыдущим профилем 800 событий/с: узлы A/D
-крупнее (16 vCPU / 64 GiB), партиций вдвое больше (48), пул ingest-воркеров
-вырос с 12 до 30 подов, брокеры Kafka получили больше CPU и диск 100 GiB.
+Профиль 1200 поднят над предыдущим профилем 800 событий/с: узлы крупнее
+(16 vCPU / 64 GiB во всех зонах), партиций вдвое больше (48), пул
+ingest-воркеров вырос с 12 до 30 подов, брокеры Kafka получили больше CPU
+и диск 100 GiB.
 
 Бюджет дисков пришлось пересчитать: квота `network-ssd` — около 340 GiB в
 зонах A и D и 256 GiB в E, а на зону приходятся ещё Kafka (100 GiB), ClickHouse
 (40 GiB), Keeper (10 GiB) и контроллер Kafka (10 GiB). Поэтому диск узла
-уменьшен с 65 до 50 GiB: три узла в A/D (с запасом на autoscale) укладываются
-в квоту вместе с томами.
+уменьшен с 65 до 50 GiB: три узла (с запасом на autoscale) укладываются
+в квоту вместе с томами. В E при трёх узлах выходит 150 GiB дисков узлов
+плюс 160 GiB томов, то есть ~310 GiB — квоту зоны E нужно поднять примерно
+до 400 GiB, иначе третий узел не создастся.
 
 Что изменено относительно «лабораторного» профиля:
 
 | Узел | Профиль 800 | Профиль 1200 |
 |---|---|---|
-| Node group | 8 vCPU / 32 GiB, 1–3 узла в A/D и 1 в E, диск 65 GiB | 16 vCPU / 64 GiB во всех зонах, 1–3 узла в A/D (старт 2) и 1 в E, диск 50 GiB |
+| Node group | 8 vCPU / 32 GiB, 1–3 узла в A/D и 1 в E, диск 65 GiB | 16 vCPU / 64 GiB во всех зонах, autoscale 1–3 в каждой (старт 2 в A/D, 1 в E), диск 50 GiB |
 | Kafka | 24 партиции, брокер 2 CPU / 4 GiB (лимит 4 / 12 GiB), том 64 GiB, контроллеры 500m / 1 GiB (лимит 2 / 3 GiB) | 48 партиций, брокер requests 2 CPU / 8 GiB (лимит 8 / 20 GiB), том 100 GiB, контроллеры 1 CPU / 2 GiB (лимит 2 / 4 GiB) |
 | ingest-consumer | до 24 подов × 2 процесса, 300m / 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU (48 партиций / 2) |
 | relay | HPA до 8 | HPA до 12 |
@@ -1132,8 +1135,9 @@ ClickHouse, Keeper и часть консьюмеров; к концу прог�
 памяти. Это структурный перекос: брокеры и ClickHouse разведены по зонам
 1/1/1, а у зоны E ресурсов было вдвое меньше, чем у A/D. По итогам прогона
 профиль в `k8s.tf` уравнен: **во всех трёх зонах узел 16 vCPU / 64 GiB,
-диск 50 GiB**, в E по-прежнему один узел. Под это нужна квота 16 vCPU в
-зоне E (до сих пор было 8), иначе `terraform apply` в E не пройдёт.
+диск 50 GiB и autoscale 1–3** (старт 2 в A/D, 1 в E). Под три узла в E
+нужны квоты 48 vCPU, 192 GiB RAM и около 400 GiB SSD; пока они не подняты,
+`terraform apply` в E не пройдёт.
 
 #### 12.4. Контрольный прогон с несколькими проектами
 
@@ -1257,8 +1261,54 @@ TF_VAR_relay_kafka_compression=zstd terraform apply
 
 Поэтому по умолчанию оставлен `lz4`: на профиле 1200 узким местом был не
 объём байт, а горячая партиция, и relay CPU (2 CPU на под) — расходуемый
-ресурс. `zstd` имеет смысл, когда упрётесь в диск брокеров или в трафик
-репликации, а CPU relay и консьюмеров есть запас. Проверять только замером
-на одном и том же профиле: сравните размер партиций
-(`kafka_log_log_size` по `topic`/`partition`), троттлинг relay
-(`container_cpu_cfs_throttled_periods_total`) и лаг консьюмеров до и после.
+ресурс. **`lz4` — не доказанный оптимум, а дефолт по цене CPU.** Какой
+кодек лучше именно на этом профиле, решает замер: у `zstd` выигрыш по
+байтам и проигрыш по CPU, и что из этого сработает, зависит от того, куда
+вы упрётесь — в диск брокеров или в CPU relay.
+
+##### Как сравнить на стенде
+
+1. Стенд должен быть чистым: бэклог прошлых прогонов в партициях искажает
+   размер логов. Один и тот же профиль нагрузки и один и тот же набор
+   проектов в обоих прогонах.
+2. Прогон с `lz4` (дефолт), с меткой в отчёте:
+
+   ```bash
+   ./scripts/test-nodestore-perf.sh --rps 900 --duration 420 --shards 12 \
+     --dsns "$(paste -sd, perf-dsns.txt)" --skip-s3bench --no-bucket-stat \
+     --note "compression=lz4" --yes
+   ```
+
+3. Между прогонами дождитесь нулевого лага (`ingest-consumer`, snuba):
+   иначе размер партиций смешает остатки прошлого кодека с новым.
+4. Переключите кодек и перезапустите relay — он читает `kafka_config`
+   при старте:
+
+   ```bash
+   TF_VAR_relay_kafka_compression=zstd terraform apply
+   kubectl -n sentry rollout restart deploy/sentry-relay
+   kubectl -n sentry get configmap sentry-relay \
+     -o jsonpath='{.data.config\.yml}' | grep -A1 compression
+   ```
+
+5. Повторите тот же прогон с `--note "compression=zstd"`.
+
+6. Сравните:
+
+   ```bash
+   # байт в партициях топика events (JMX-метрика Strimzi, суммируется по партициям)
+   curl -s 'http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query' \
+     --data-urlencode 'query=sum by (topic) (kafka_log_log_size{topic=~"events.*"})' | jq -r '.data.result[] | "\(.metric.topic) \(.value[1])"'
+
+   # CPU и троттлинг relay
+   curl -s 'http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query' \
+     --data-urlencode 'query=sum(rate(container_cpu_usage_seconds_total{pod=~"sentry-relay.*"}[5m]))' | jq -r '.data.result[0].value[1]'
+   ```
+
+   Плюс из `report.md`: фактический темп, ошибки/429, лаг до и после,
+   рестарты контейнеров.
+
+Что считать победой `zstd`: при том же фактическом темпе и нулевых ошибках
+партиции занимают заметно меньше байт, а троттлинг relay и лаг консьюмеров
+не выросли. Если relay начал троттлиться или лаг поехал — на этом профиле
+оптимален `lz4`, и это тоже результат.
