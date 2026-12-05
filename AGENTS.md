@@ -72,9 +72,10 @@
 - `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
 - `kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml` — применить VMPodScrape для метрик Kafka
 - `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
+- `kubectl apply -f k8s/keda-snuba-consumers.yaml` — автоскейлинг snuba-консьюмеров по лагу
 - `kubectl apply -f k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу топика `taskworker-ingest` (у пула `ingest` HPA чарта выключен в `values_sentry.yaml.tpl`)
 - `helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
-- `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
+- `helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
 - `kubectl -n sentry get jobs` — проверка Job'ов Sentry
@@ -157,15 +158,15 @@
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
   `topologySpreadConstraints` (`DoNotSchedule`), см. §11 README и
   `scripts/test-zone-failure.sh`.
-- Узлы в A, D и E — 8 vCPU, 32 GiB RAM, диск `network-ssd` 65 GiB; autoscale
-  1–2 узла в A/D и 1 узел в E (квота зоны — 8 vCPU). Узлы preemptible:
-  стенд живёт часами, а не сутками;
+- Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
+  1–3 узла в каждой зоне, старт 2 в A/D и 1 в E (квоты A/D — 96 vCPU и 256 GiB,
+  E — 48 vCPU и 192 GiB). Узлы preemptible: стенд живёт часами, а не сутками;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
 - Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
   (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено
   (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию):
   демо-клиенты шлют события круглосуточно, и с дефолтными 7 днями тома
-  брокеров на 20 GiB переполнялись за ~17 часов.
+  брокеров переполняются; сейчас диск брокера — 100 GiB.
 
 ## References / Полезные ссылки
 

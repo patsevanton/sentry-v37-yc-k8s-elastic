@@ -36,7 +36,7 @@ resource "yandex_mdb_redis_cluster" "managed" {
   # успело уехать в Kafka. Без AOF меньше нагрузка на диски.
   persistence_mode = "OFF"
 
-  # hm3-c4-m16: 4 vCPU и 16 GiB на хост. Прежний hm3-c2-m8 (8 GiB) — это
+  # hm3-c4-m16: 4 vCPU и 16 GiB на хост. Пресет hm3-c2-m8 (8 GiB) — это
   # потолок буфера событий примерно на 300 событий/с; профиль 600+ событий/с
   # упирается в него раньше, чем в ingest-consumer и ClickHouse.
   resources {

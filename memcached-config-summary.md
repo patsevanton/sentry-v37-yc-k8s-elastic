@@ -1,5 +1,12 @@
 # Настройка кэширования Sentry через Memcached
 
+> **Статус:** описание логики upstream Sentry (`self-hosted/sentry.conf.py`). В
+> чарте `sentry/sentry` 37.0.0 блок `CACHES` рендерится шаблоном
+> (`templates/sentry/_helper-sentry.tpl`) и указывает на сервис сабчарта
+> memcached — при релизе `sentry` это `sentry-memcached:11211`. Переменные
+> `SENTRY_MEMCACHED_HOST` и `MEMCACHED_PORT_11211_TCP_ADDR` в этой схеме не
+> используются.
+
 ## Исходный код
 
 ```python

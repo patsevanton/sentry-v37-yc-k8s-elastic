@@ -1,6 +1,6 @@
 # Elasticsearch (nodestore) и оператор ECK — перенесено из README.md
 
-> **Статус:** компоненты перенесены в `backup/`. Nodestore работает на стандартном бэкенде Sentry (Bigtable/Redis). Все файлы манифестов сохранены в `backup/elasticsearch.yaml` и `backup/elasticsearch-sections/` для возможного восстановления.
+> **Статус:** компоненты перенесены в `backup/` и не используются. Nodestore работает на S3 (Yandex Object Storage, см. §4.2.1 README). Манифест кластера — `backup/elasticsearch.yaml`; секции values для восстановления — в этом файле и `backup/nodestore-sections.md`.
 
 ## Историческая инструкция по ECK и Elasticsearch
 
@@ -37,7 +37,7 @@ kubectl -n elasticsearch get elasticsearch.elasticsearch.k8s.elastic.co sentry-n
 kubectl -n elasticsearch get pods,svc
 ```
 
-ECK создаёт HTTP-сервис `**<имя-ресурса>-es-http**`. Для `metadata.name: sentry-nodestore` это `sentry-nodestore-es-http`. Полный DNS из подов в `sentry`:
+ECK создаёт HTTP-сервис `<имя-ресурса>-es-http`. Для `metadata.name: sentry-nodestore` это `sentry-nodestore-es-http`. Полный DNS из подов в `sentry`:
 
 `sentry-nodestore-es-http.elasticsearch.svc.cluster.local:9200`
 
