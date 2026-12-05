@@ -45,8 +45,8 @@ resource "yandex_mdb_redis_cluster" "managed" {
     disk_size          = 32
   }
 
-  # Один шард, два хоста в разных зонах: master и реплика. Failover делает
-  # managed-сервис, FQDN master при этом не меняется.
+  # Один шард, три хоста в A, D и E: мастер и две реплики. Потеря одной зоны
+  # оставляет два хоста, failover делает managed-сервис.
   dynamic "host" {
     for_each = toset(local.managed_redis_zones)
     content {
@@ -64,14 +64,18 @@ locals {
   managed_redis_zones = [
     local.subnet_a_zone,
     local.subnet_d_zone,
+    local.subnet_e_zone,
   ]
 
   managed_redis_zone_subnet_ids = {
     (local.subnet_a_zone) = local.subnet_a_id
     (local.subnet_d_zone) = local.subnet_d_id
+    (local.subnet_e_zone) = local.subnet_e_id
   }
 
-  managed_redis_host = yandex_mdb_redis_cluster.managed.host[0].fqdn
+  # Особый FQDN текущего мастера. host[0].fqdn после failover может оказаться
+  # репликой, и Sentry получит READONLY на запись.
+  managed_redis_host = "c-${yandex_mdb_redis_cluster.managed.id}.rw.mdb.yandexcloud.net"
 }
 
 output "managed_redis_cluster_id" {

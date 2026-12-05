@@ -45,7 +45,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
 
   # 16 vCPU / 64 GiB на узел: профиль 800 событий/с упирался в CPU узлов
   # 8 vCPU / 32 GiB, а пул taskworker не мог вырасти (24 × 2 CPU некуда
-  # планировать). Узлы preemptible: стенд живёт часами, а не сутками.
+  # планировать).
   # Квота зоны A — 96 vCPU, 256 GiB и 340 GiB SSD. Три узла по 16 vCPU дают
   # 48 vCPU, диск узла уменьшен до 50 GiB, чтобы Kafka + ClickHouse + Keeper
   # в этой же зоне уложились в квоту SSD (см. §12 README).
@@ -82,6 +82,8 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
     }
 
     scheduling_policy {
+      # Preemptible-узел Instance Groups перезапускает через 22–24 часа
+      # после запуска.
       preemptible = true
     }
   }

@@ -24,12 +24,10 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB: профиль одинаковый во всех трёх зонах, чтобы зона E не была перекосом (на ней живут брокер Kafka, реплика ClickHouse и Keeper). Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible: стенд живёт часами, а не сутками. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper).
-- Тома ClickHouse и Keeper создаются в `yc-network-ssd` (`storageClassName` в `k8s/clickhouse/*.yaml`).
-- Тома Sentry (taskbroker) и Grafana тоже в `yc-network-ssd`: класс задан явно в `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`, иначе они уходят на дефолтный `yc-network-hdd` и встают в `Pending` при исчерпании квоты на HDD.
-- Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), два хоста в A и D.
-- Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), два хоста в A и D.
-- Kafka (Strimzi) — SSD-тома в пулах A/D/E.
+- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper). Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU, 16 GiB RAM и 32 GiB SSD в каждой зоне: в E выходит 56 vCPU, 224 GiB RAM и около 465 GiB SSD, поэтому квоту E надо поднять до применения.
+- Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator) и Grafana, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
+- Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), три хоста в A, D и E: мастер и две реплики.
+- Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), три хоста в A, D и E: мастер и две реплики.
 - Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
 
 **Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf) объявлен блок:
@@ -784,13 +782,15 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | `--artifacts-dir` | `artifacts` | куда писать отчёты |
 | `--yes` | выключен | не спрашивать подтверждение |
 
-Скрипт делает пять шагов: проверяет раскладку 1/1/1 (и предупреждает, если поды собраны в одной зоне), снимает состояние компонентов, останавливает ВМ узла (`yc compute instance stop --id`), ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт возврата узла (managed node group пересоздаёт ВМ; если она осталась `STOPPED`, скрипт запустит её сам), пишет отчёт.
+Скрипт делает шесть шагов: проверяет раскладку 1/1/1 (и предупреждает, если поды собраны в одной зоне), снимает состояние компонентов, останавливает ВМ узла (`yc compute instance stop --id`), уводит мастер PostgreSQL и Valkey из отключаемой зоны, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт возврата узла (managed node group пересоздаёт ВМ; если она осталась `STOPPED`, скрипт запустит её сам), пишет отчёт.
+
+Мастер managed-БД не падает вместе с узлом: хост базы — отдельная ВМ, и похостовой остановки в API нет. Поэтому скрипт после остановки узла принудительно переводит мастер в живую зону: `yc managed-postgresql cluster start-failover --host <реплика>` и `yc managed-redis cluster start-failover --failover-type switch-from-hostnames`. Если мастер уже вне отключаемой зоны, шаг пропускается.
 
 Отчёт складывается в `artifacts/zone-failure-<время>/`:
 
 - `report.md` — тайминги (когда узел стал `NotReady`, когда пропал и вернулся Sentry, когда поды зоны снова `Running`), состояние компонентов до и после;
 - `report.json` — те же данные для сравнения прогонов;
-- `snapshot.log` — сырые снимки раскладки, реплик ClickHouse, Kafka и PostgreSQL.
+- `snapshot.log` — сырые снимки раскладки, реплик ClickHouse, Kafka, PostgreSQL и Valkey.
 
 **Что считать нормой.**
 
@@ -799,9 +799,9 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | ClickHouse (1 shard × 3 реплики) | под в отказавшей зоне пропадает, две живые реплики продолжают принимать запись и чтение | `system.clusters` показывает 2 живых хоста; в окне отказа возможны ошибки на переключении реплики, дальше запросы идут |
 | ClickHouse Keeper | остаются два голоса из трёх | `SELECT count() FROM system.zookeeper WHERE path = '/'` отвечает |
 | Kafka | в зоне теряются один брокер и один контроллер, остаются 2 + 2 | запись с `acks=all` не останавливается, `under-replicated partitions` больше нуля в окне отказа и возвращается к нулю после |
-| Managed PostgreSQL | хосты в A и D; при отказе одной из этих зон остаётся один хост, managed-сервис переключает master | Sentry переподключается, при отказе зоны E PostgreSQL не затронут |
+| Managed PostgreSQL | три хоста в A, D и E (мастер и две реплики); при потере зоны остаются два хоста, managed-сервис переводит мастера | Sentry переподключается через особый FQDN мастера `c-<id>.rw.mdb.yandexcloud.net`; скрипт дополнительно уводит мастера из отказавшей зоны, потому что хост базы — отдельная ВМ |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
-| Redis | Yandex Managed Valkey: master и реплика в A и D, failover переключает сервис, FQDN master не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
+| Redis | Yandex Managed Valkey: мастер и две реплики в A, D и E, failover переключает сервис, особый FQDN мастера не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
 | Traefik | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
 
@@ -812,6 +812,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 - PVC ClickHouse, Keeper и Kafka зональные (`yc-network-ssd`). Под возвращается только в свою зону, поэтому до возврата узла он остаётся `Pending`. Это ожидаемое поведение, а не зависший rollout.
 - Узлы preemptible, autoscale 1–3 в каждой зоне. После отказа свободной ёмкости в двух живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел.
 - Поды Sentry (snuba, taskworker, ingest-consumer) не разведены по зонам: у чарта нет `topologySpreadConstraints`. Отказ зоны для них — это перезапуск на живых узлах, а не мгновенное переключение.
+- Принудительный failover мастера PostgreSQL и Valkey — односторонний: после прогона мастер остаётся в живой зоне и обратно скрипт его не возвращает. Это осознанно: возвращать мастер в только что отказавшую зону незачем.
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
 - Это тест потери зоны, а не планового обслуживания. Для `drain` проверяются PDB: у Kafka `minAvailable: 2`, у ClickHouse и Keeper PDB операторы не создают.
 
@@ -833,6 +834,10 @@ kubectl -n clickhouse exec <под> -c clickhouse -- \
 kubectl -n kafka get pods -o wide
 kubectl -n kafka get kafka kafka-cluster -o jsonpath='{.status.conditions}'
 yc managed-postgresql hosts list --cluster-name sentry-pg-managed
+yc managed-postgresql cluster start-failover --cluster-name sentry-pg-managed --host <реплика>
+yc managed-redis hosts list --cluster-name sentry-redis-managed
+yc managed-redis cluster start-failover --cluster-name sentry-redis-managed \
+  --failover-type switch-from-hostnames --hostnames <хост в отказавшей зоне>
 curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 ```
 
@@ -1082,8 +1087,8 @@ ingest-воркеров вырос с 12 до 30 подов, брокеры Kafk
 | relay | HPA до 8 | HPA до 12 |
 | taskWorker | `ingest` — до 12 реплик по лагу (KEDA), requests 300m, лимит 2 CPU / 3 GiB | `ingest` — до 30 реплик по лагу (KEDA), requests 500m, лимит 3 CPU / 4 GiB |
 | snuba consumers | 1–8 реплик по лагу (KEDA) | 1–12 реплик по лагу (KEDA) |
-| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 2 хоста в A и D, persistence off, `ALLKEYS_LRU` | без изменений |
-| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 2 хоста в A и D | без изменений |
+| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 3 хоста в A, D и E, persistence off, `ALLKEYS_LRU` | без изменений |
+| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 3 хоста в A, D и E | без изменений |
 | ClickHouse | requests 2 CPU / 8 GiB, limits 4 / 12 GiB, том 30 GiB | requests 2 CPU / 8 GiB, limits 8 / 24 GiB, том 40 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
@@ -1164,6 +1169,10 @@ ClickHouse, Keeper и часть консьюмеров; к концу прог�
 диск 50 GiB и autoscale 1–3** (старт 2 в A/D, 1 в E). Под три узла в E
 нужны квоты 48 vCPU, 192 GiB RAM и около 400 GiB SSD; пока они не подняты,
 `terraform apply` в E не пройдёт.
+
+Пометка: этот абзац и строку про квоты в разделе «Как размещены ресурсы
+стенда» оставляем, только пока стенд упирается в квоты. Если квот хватает
+без пересчёта, текст про квоты удалить.
 
 #### 12.4. Контрольный прогон с несколькими проектами
 
