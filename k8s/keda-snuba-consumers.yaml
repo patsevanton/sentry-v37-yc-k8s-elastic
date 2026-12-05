@@ -23,9 +23,9 @@ spec:
   scaleTargetRef:
     name: sentry-snuba-consumer
   minReplicaCount: 1
-  # Партиций в топике `events` 12: больше подов всё равно не получат
-  # собственных партиций.
-  maxReplicaCount: 6
+  # В топике `events` 24 партиции, но узкое место — запись в ClickHouse,
+  # а не число партиций: 8 подов rust-consumer закрывают поток 800 событий/с.
+  maxReplicaCount: 8
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
@@ -57,7 +57,7 @@ spec:
   scaleTargetRef:
     name: sentry-snuba-transactions-consumer
   minReplicaCount: 1
-  maxReplicaCount: 6
+  maxReplicaCount: 8
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:

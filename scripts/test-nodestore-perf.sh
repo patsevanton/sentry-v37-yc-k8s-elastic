@@ -212,6 +212,31 @@ report_json() {
   grep -o 'REPORT_JSON: .*' "$file" | tail -1 | sed 's/^REPORT_JSON: //'
 }
 
+# Рестарты контейнеров и поды вне Running: на высоком RPS важны не только
+# 429 и лаг, но и незаметные OOMKilled/перезапуски консьюмеров, relay и snuba.
+pod_restarts() {
+  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null \
+    | jq -r '.items[] | .metadata.name as $p
+        | .status.containerStatuses[]?
+        | select((.restartCount // 0) > 0)
+        | "\($p):\(.name)=\(.restartCount)"' 2>/dev/null || true
+}
+
+pods_not_running() {
+  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null \
+    | jq -r '[.items[] | select(.status.phase != "Running" and .status.phase != "Succeeded")] | length' 2>/dev/null || echo 0
+}
+
+# Рестарты именно за прогон: restartCount в поде накопительный, и без вычитания
+# в отчёт попадают перезапуски, случившиеся до теста (например, от прошлой
+# аварии кластера). На вход — списки «pod:container=count» до и после.
+restart_delta() {
+  awk -F= '
+    NR == FNR { before[$1] = $2; next }
+    { if ($2 > before[$1]) printf "%s=%d\n", $1, $2 - before[$1] }
+  ' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
+}
+
 kubectl apply -f k8s/nodestore-perf/configmap.yaml >/dev/null
 
 kubectl -n "$NAMESPACE" create secret generic nodestore-perf-env \
@@ -228,6 +253,8 @@ log "снимаю состояние до теста"
 lag_before="$(lag || echo 'n/a')"
 kubectl -n "$NAMESPACE" get pods -o wide >"${RUN_DIR}/raw/pods-before.txt"
 echo "$lag_before" >"${RUN_DIR}/raw/kafka-lag-before.txt"
+restarts_before="$(pod_restarts)"
+echo "${restarts_before:-нет}" >"${RUN_DIR}/raw/pod-restarts-before.txt"
 
 s3_report=""
 if [[ "$RUN_S3BENCH" == true ]]; then
@@ -317,6 +344,10 @@ log "снимаю состояние после теста"
 lag_after="$(lag || echo 'n/a')"
 kubectl -n "$NAMESPACE" get pods -o wide >"${RUN_DIR}/raw/pods-after.txt"
 echo "$lag_after" >"${RUN_DIR}/raw/kafka-lag-after.txt"
+restarts_after="$(pod_restarts)"
+echo "${restarts_after:-нет}" >"${RUN_DIR}/raw/pod-restarts-after.txt"
+restarts_delta="$(restart_delta "$restarts_before" "$restarts_after")"
+not_running_after="$(pods_not_running)"
 
 if [[ -n "$s3_report" ]]; then
   jq . <<<"$s3_report" >"${RUN_DIR}/s3bench.json"
@@ -354,6 +385,12 @@ p99="$(jq -r '.capture_latency_ms.p99' <<<"$load_report")"
 if awk -v v="$p99" 'BEGIN { exit !(v > 5000) }'; then
   warnings+=("p99 capture_event ${p99} мс — SDK больше 5 с ждёт ответа ingest; проверьте relay и Kafka.")
 fi
+if [[ -n "$restarts_delta" ]]; then
+  warnings+=("Рестарты контейнеров за прогон: $(echo "$restarts_delta" | tr '\n' ' '). Смотрите ${RUN_DIR}/raw/pod-restarts-after.txt, OOMKilled и liveness.")
+fi
+if [[ "${not_running_after:-0}" -gt 0 ]]; then
+  warnings+=("После теста ${not_running_after} под(ов) вне Running — конвейер не разгрёб хвост.")
+fi
 
 {
   echo "# Нагрузочный тест nodestore"
@@ -377,6 +414,9 @@ fi
   echo "| Прирост байт в бакете | ${delta_bytes} |"
   echo "| Объектов на событие | ${objects_per_event} |"
   echo "| Kafka lag до / после | ${lag_before} / ${lag_after} |"
+  echo "| Поды вне Running после теста | ${not_running_after} |"
+  echo "| Контейнеры с рестартами за прогон | $(if [[ -n "$restarts_delta" ]]; then echo "${restarts_delta}" | wc -l; else echo 0; fi) |"
+  echo "| Контейнеры с рестартами до прогона | $(if [[ -n "$restarts_before" ]]; then echo "${restarts_before}" | wc -l; else echo 0; fi) |"
   echo
   echo '```json'
   jq . <<<"$load_report"

@@ -184,7 +184,9 @@ relay:
   autoscaling:
     enabled: true
     minReplicas: 1
-    maxReplicas: 6
+    # 8 реплик по 2 CPU закрывают профиль 600–800 событий/с: relay сжимает
+    # тело запроса и разбирает конверт, это чистый CPU.
+    maxReplicas: 8
     targetCPUUtilizationPercentage: 70
 
 vroom:
@@ -486,8 +488,12 @@ snuba:
   consumer:
     # Реплики управляются KEDA по лагу группы snuba-consumers
     # (k8s/keda-snuba-consumers.yaml); здесь — стартовое значение.
+    #
+    # `processes` не задаём: в чарте 37 snuba.rustConsumer=true, а
+    # `snuba rust-consumer` не поддерживает --processes (падает с
+    # `Error: No such option: --processes`). Параллелизм задаётся числом
+    # подов, а не процессов внутри пода.
     replicas: 2
-    processes: 2
     resources:
       requests:
         cpu: 400m
@@ -618,8 +624,8 @@ snuba:
   transactionsConsumer:
     maxBatchSize: "3"
     # Как и consumer, скейлится KEDA по лагу группы transactions_group.
+    # `processes` убран по той же причине: rust-consumer его не принимает.
     replicas: 2
-    processes: 2
     resources:
       requests:
         cpu: 400m

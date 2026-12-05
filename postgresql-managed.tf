@@ -13,8 +13,11 @@ resource "yandex_mdb_postgresql_cluster" "managed" {
   config {
     version = "17"
 
+    # s2.small (4 vCPU / 16 GiB) вместо s2.micro: на профиле 600+ событий/с
+    # web, snuba и cleanup одновременно держат соединения и агрегаты, и
+    # двухъядерного хоста не хватало на пиках.
     resources {
-      resource_preset_id = "s2.micro"
+      resource_preset_id = "s2.small"
       disk_type_id       = "network-ssd"
       disk_size          = 32
     }

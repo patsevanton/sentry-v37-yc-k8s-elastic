@@ -156,15 +156,42 @@ data:
                 aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY") or None,
                 config=Config(retries={"mode": "standard", "max_attempts": 3}),
             )
+            # Листинг идёт по всему бакету и на стенде с сотнями тысяч
+            # объектов занимает минуты, а под нагрузкой S3 отвечает медленнее.
+            # Без ограничения шард 0 мог застрять в листинге на десятки минут:
+            # прогон 19:14 UTC так и не дописал REPORT_JSON. Поэтому листинг
+            # прерывается по таймауту и помечается truncated — тогда дельта
+            # объектов не считается, а не выдаётся за измерение.
+            deadline = time.monotonic() + env_float("BUCKET_STAT_TIMEOUT_SECONDS", 180.0)
             objects = 0
             size = 0
-            paginator = client.get_paginator("list_objects_v2")
-            for page in paginator.paginate(
-                Bucket=bucket, Prefix=os.getenv("S3_PREFIX", "nodestore/")
-            ):
+            token = None
+            truncated = False
+            while True:
+                kwargs = dict(
+                    Bucket=bucket,
+                    Prefix=os.getenv("S3_PREFIX", "nodestore/"),
+                    MaxKeys=1000,
+                )
+                if token:
+                    kwargs["ContinuationToken"] = token
+                page = client.list_objects_v2(**kwargs)
                 for item in page.get("Contents", []):
                     objects += 1
                     size += int(item.get("Size", 0))
+                token = page.get("NextContinuationToken")
+                if not page.get("IsTruncated") or not token:
+                    break
+                if time.monotonic() > deadline:
+                    truncated = True
+                    break
+            if truncated:
+                return {
+                    "objects": objects,
+                    "bytes": size,
+                    "truncated": True,
+                    "error": "листинг бакета прерван по таймауту",
+                }
             return {"objects": objects, "bytes": size}
         except Exception as exc:  # листинг не должен ронять тест
             return {"error": str(exc)}
@@ -203,6 +230,16 @@ data:
         local_limited = 0
         local_latencies: list[float] = []
         next_at = time.monotonic()
+        # Плавный выход на целевую интенсивность: потоки вступают по очереди
+        # внутри окна ramp. Раньше интервал считался как
+        # WORKERS / (RPS * elapsed/RAMP), и на старте знаменатель был почти
+        # нулём: первый же sleep уходил на минуты. На прогоне 600 событий/с с
+        # ramp 30 с это съело 256 с из 300, и генератор отправил 9 событий/с
+        # вместо 62. Отсюда и заниженные «фактические темпы» прошлых прогонов.
+        start_at = measure_start + (
+            RAMP * worker_id / WORKERS if RAMP > 0 and WORKERS > 0 else 0.0
+        )
+        interval = WORKERS / RPS_PER_SHARD if RPS_PER_SHARD > 0 else 0.0
 
         while time.monotonic() < stop_at:
             now = time.monotonic()
@@ -212,17 +249,15 @@ data:
                 time.sleep(min(measure_start - now, 1.0))
                 next_at = time.monotonic()
                 continue
-            # Плавный выход на целевую интенсивность внутри окна замера.
-            elapsed_now = now - measure_start
-            fraction = 1.0
-            if RAMP > 0 and elapsed_now < RAMP:
-                fraction = max(elapsed_now / RAMP, 0.001)
-            interval = WORKERS / max(0.001, RPS_PER_SHARD * fraction)
-
-            started = time.perf_counter()
+            if now < start_at:
+                # Своя очередь на входе в ramp.
+                time.sleep(min(start_at - now, 1.0))
+                next_at = time.monotonic()
+                continue
             is_transaction = TRANSACTION_RATIO > 0 and (
                 (index // SHARD_COUNT) % 1000
             ) < int(TRANSACTION_RATIO * 1000)
+            started = time.perf_counter()
             try:
                 payload = make_transaction(index) if is_transaction else make_event(index)
                 event_id = sentry_sdk.capture_event(payload)
@@ -300,7 +335,14 @@ data:
         delta = None
         per_event_objects = None
         per_event_bytes = None
-        if before and after and "objects" in before and "objects" in after:
+        if (
+            before
+            and after
+            and "objects" in before
+            and "objects" in after
+            and not before.get("truncated")
+            and not after.get("truncated")
+        ):
             delta = {
                 "objects": after["objects"] - before["objects"],
                 "bytes": after["bytes"] - before["bytes"],

@@ -45,11 +45,11 @@ spec:
               # может выесть узел; при вытеснении теряется кэш запросов.
               resources:
                 requests:
-                  cpu: "1"
-                  memory: 4Gi
-                limits:
                   cpu: "2"
                   memory: 8Gi
+                limits:
+                  cpu: "4"
+                  memory: 12Gi
           # 1/1/1 по зонам: при отказе зоны остаются две реплики из трёх,
           # а не две в одной зоне рядом с одной живой. Ограничение жёсткое
           # (DoNotSchedule), как в стендах Redis/Valkey и PostgreSQL: мягкий
@@ -78,7 +78,7 @@ spec:
           storageClassName: yc-network-ssd
           resources:
             requests:
-              storage: 20Gi
+              storage: 30Gi
   defaults:
     replicasUseFQDN: "true"
     templates:

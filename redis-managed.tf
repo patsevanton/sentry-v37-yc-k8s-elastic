@@ -21,7 +21,9 @@ resource "yandex_mdb_redis_cluster" "managed" {
     # Redis держит кэш project config и буфер событий перед Kafka. При
     # переполнении вытесняем старые ключи, а не отказываем в записи: принятые
     # события уже лежат в Kafka, теряется только неотданный буфер.
-    maxmemory_policy = "allkeys-lru"
+    # Провайдер 0.258 принимает только верхний регистр enum, иначе
+    # `Error while expanding config ... must be one of ALLKEYS_LRU`.
+    maxmemory_policy = "ALLKEYS_LRU"
 
     backup_window_start {
       hours   = 3
@@ -34,10 +36,13 @@ resource "yandex_mdb_redis_cluster" "managed" {
   # успело уехать в Kafka. Без AOF меньше нагрузка на диски.
   persistence_mode = "OFF"
 
+  # hm3-c4-m16: 4 vCPU и 16 GiB на хост. Прежний hm3-c2-m8 (8 GiB) — это
+  # потолок буфера событий примерно на 300 событий/с; профиль 600+ событий/с
+  # упирается в него раньше, чем в ingest-consumer и ClickHouse.
   resources {
-    resource_preset_id = "hm3-c2-m8"
+    resource_preset_id = "hm3-c4-m16"
     disk_type_id       = "network-ssd"
-    disk_size          = 16
+    disk_size          = 32
   }
 
   # Один шард, два хоста в разных зонах: master и реплика. Failover делает

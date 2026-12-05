@@ -43,11 +43,13 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 200m
-      memory: 512Mi
+      cpu: 500m
+      memory: 1Gi
     limits:
-      cpu: "1"
-      memory: 1536Mi
+      # Контроллеры держат метаданные групп: на 48 членах группы и частых
+      # ребалансах одного CPU мало, координатор переставал успевать.
+      cpu: "2"
+      memory: 3Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
@@ -77,18 +79,27 @@ spec:
     volumes:
       - id: 0
         type: persistent-claim
-        size: 20Gi
+        # 64 GiB вместо 20 GiB: на прогоне 800 событий/с том 20 GiB заполнялся
+        # за час (19.4 GiB из 20, по ~420 МиБ на партицию ingest-events при
+        # log.retention.bytes=512Mi), после чего брокеры падали в
+        # CrashLoopBackOff с `No space left on device` в FileQuorumStateStore,
+        # а продюсеры — с `Timed out ProduceRequest`. Ёмкость считайте так:
+        # тема с 24 партициями и retention.bytes=512Mi занимает до 4 GiB на
+        # брокере (8 партиций на брокер), а тем в пайплайне полтора десятка.
+        size: 64Gi
         class: yc-network-ssd
         kraftMetadata: shared
   resources:
     requests:
-      cpu: "1"
-      memory: 2Gi
+      cpu: "2"
+      memory: 4Gi
     limits:
       # Брокер с RF=3 и acks=all пишет каждое событие трижды, поэтому CPU
-      # уходит на репликацию: на 2 CPU брокер упирался раньше консьюмеров.
-      cpu: "3"
-      memory: 8Gi
+      # уходит на репликацию. На прогоне 800 событий/с RSS брокера доходил до
+      # 7.6 GiB при лимите 8 GiB, а продюсеры ловили `Timed out ProduceRequest
+      # in flight`: у брокера не оставалось запаса под page cache и GC.
+      cpu: "4"
+      memory: 12Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
