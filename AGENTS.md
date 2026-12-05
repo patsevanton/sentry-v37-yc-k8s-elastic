@@ -50,6 +50,7 @@
 | `k8s/` | Kubernetes-манифесты (мониторинг, DNS, exporters) | При изменении объектов вне Helm |
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
 | `k8s/strimzi/` | Kafka: `KafkaNodePool`/`Kafka`/`KafkaUser`, PDB, JMX-метрики, VMPodScrape | При изменении конфигурации Kafka |
+| `k8s/keda-*.yaml` | ScaledObject'ы: ingest-consumer, snuba-консьюмеры, пул `sentry-taskworker-ingest` | При изменении порогов лага или границ реплик |
 | `dashboard/` | Дашборды Grafana (`sentry-issues-events-overview.json`) | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
@@ -71,6 +72,7 @@
 - `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
 - `kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml` — применить VMPodScrape для метрик Kafka
 - `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
+- `kubectl apply -f k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу топика `taskworker-ingest` (у пула `ingest` HPA чарта выключен в `values_sentry.yaml.tpl`)
 - `helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
 - `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
@@ -143,8 +145,9 @@
 8. `helm upgrade --install sentry` (с values из Terraform)
 9. Мониторинг (Prometheus exporter, VMServiceScrape, VMPodScrape для Kafka)
 10. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
-11. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
-12. Демо-клиенты (`./scripts/deploy-demo.sh`)
+11. `k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу
+12. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
+13. Демо-клиенты (`./scripts/deploy-demo.sh`)
 
 ## Зоны доступности стенда
 
