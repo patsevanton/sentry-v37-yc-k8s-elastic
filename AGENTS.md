@@ -10,7 +10,7 @@
 |-----------|-----------|-----------------|-----------|
 | Sentry App | Helm chart `sentry/sentry` v37.0.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
-| Redis | Yandex Managed Service for Valkey 9.1 (2 хоста, A и D) | `redis-managed.tf` | — (внешний) |
+| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
@@ -160,9 +160,10 @@
   `scripts/test-zone-failure.sh`.
 - Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
   1–3 узла в каждой зоне, старт 2 в A/D и 1 в E (квоты A/D — 96 vCPU и 256 GiB,
-  E — 48 vCPU и 192 GiB). Узлы preemptible: стенд живёт часами, а не сутками;
+  E — 48 vCPU и 192 GiB). Узлы preemptible;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
-- Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
+- Managed PostgreSQL и Valkey размещены в A, D и E (по три хоста: мастер и две
+  реплики). Kafka живёт в кластере
   (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено
   (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию):
   демо-клиенты шлют события круглосуточно, и с дефолтными 7 днями тома

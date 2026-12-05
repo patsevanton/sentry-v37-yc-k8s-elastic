@@ -273,7 +273,7 @@ sentry:
     # Состояние брокера (SQLite) лежит на PVC. Класс задан явно: дефолтный
     # в YC — yc-network-hdd, и при исчерпании квоты на HDD в зоне поды
     # брокера висят в Pending с ProvisioningFailed. Остальные тома стенда
-    # (ClickHouse, Keeper, Kafka) тоже SSD.
+    # (ClickHouse, Keeper, Kafka, symbolicator, Grafana) тоже SSD.
     persistence:
       storageClass: yc-network-ssd
     # Диспетчер между топиком `taskworker-ingest` и пулом воркеров: один под
@@ -741,4 +741,8 @@ symbolicator:
     usedeployment: false
     persistence:
       enabled: true
+      # Ключ именно storageClassName (в taskbroker — storageClass): шаблон
+      # symbolicator читает его из этого поля, без него PVC уходит на
+      # дефолтный yc-network-hdd.
+      storageClassName: yc-network-ssd
       size: "1Gi"

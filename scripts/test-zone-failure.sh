@@ -5,10 +5,12 @@
 # Что делает:
 #   1. снимает раскладку подов по зонам и состояние компонентов до отказа;
 #   2. останавливает ВМ узла выбранной зоны (`yc compute instance stop`);
-#   3. ждёт `NotReady`, замеряет недоступность Sentry по HTTP, число живых
+#   3. уводит мастер PostgreSQL и Valkey из отключаемой зоны: хост managed-БД
+#      живёт на отдельной ВМ, и остановка узла его не задевает;
+#   4. ждёт `NotReady`, замеряет недоступность Sentry по HTTP, число живых
 #      реплик ClickHouse, кворум Keeper и готовых брокеров Kafka;
-#   4. ждёт, пока managed node group пересоздаст узел и поды вернутся;
-#   5. пишет report.md и report.json в artifacts/zone-failure-<время>/.
+#   5. ждёт, пока managed node group пересоздаст узел и поды вернутся;
+#   6. пишет report.md и report.json в artifacts/zone-failure-<время>/.
 #
 # Остановка узла — не drain: поды не вытесняются, а теряют узел. Именно это и
 # проверяется. Возврат узла делает managed node group (auto repair), поэтому
@@ -26,6 +28,7 @@
 #   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
 #   CH_CLUSTER          — имя кластера ClickHouse (по умолчанию sentry-cluster)
 #   PG_CLUSTER          — имя кластера Managed PostgreSQL (по умолчанию sentry-pg-managed)
+#   REDIS_CLUSTER       — имя кластера Managed Valkey (по умолчанию sentry-redis-managed)
 #   ZONE_POLL_INTERVAL  — шаг опроса в секундах (по умолчанию 10)
 set -euo pipefail
 
@@ -40,9 +43,11 @@ RESTORE=true
 ARTIFACTS_ROOT="${ZONE_FAILURE_ARTIFACTS_DIR:-artifacts}"
 CH_CLUSTER="${CH_CLUSTER:-sentry-cluster}"
 PG_CLUSTER="${PG_CLUSTER:-sentry-pg-managed}"
+REDIS_CLUSTER="${REDIS_CLUSTER:-sentry-redis-managed}"
+DB_FAILOVER_TIMEOUT="${DB_FAILOVER_TIMEOUT:-300}"
 
 usage() {
-  sed -n '2,40p' "$0" | sed -n 's/^# \{0,1\}//p'
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -234,9 +239,109 @@ kafka_under_replicated() {
   awk '/^kafka_server_replicamanager_underreplicatedpartitions/ {printf "%d", $2; exit}' <<<"${metrics}"
 }
 
+pg_hosts_json() {
+  yc managed-postgresql hosts list --cluster-name "${PG_CLUSTER}" --format json 2>/dev/null || true
+}
+
+redis_hosts_json() {
+  yc managed-redis hosts list --cluster-name "${REDIS_CLUSTER}" --format json 2>/dev/null || true
+}
+
+db_hosts_json() {
+  case "$1" in
+    pg) pg_hosts_json ;;
+    redis) redis_hosts_json ;;
+  esac
+}
+
+# "имя=зона/роль/состояние ..." — для snapshot и отчёта.
 pg_hosts() {
-  yc managed-postgresql hosts list --cluster-name "${PG_CLUSTER}" --format json 2>/dev/null |
-    jq -r '[.[] | "\(.name // .fqdn)=\(.health // "?")/\(.role // "?")"] | join(" ")' 2>/dev/null || true
+  pg_hosts_json |
+    jq -r '[.[] | "\(.name // .fqdn)=\(.zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
+}
+
+redis_hosts() {
+  redis_hosts_json |
+    jq -r '[.[] | "\(.name // .fqdn)=\(.zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
+}
+
+# Зона текущего мастера; пусто, если кластер не отвечает или роль не видна.
+db_master_zone() {
+  db_hosts_json "$1" |
+    jq -r '[.[] | select(((.role // "") | ascii_upcase) == "MASTER") | (.zoneId // .zone // "")][0] // ""' 2>/dev/null || true
+}
+
+db_hosts_in_zone() {
+  db_hosts_json "$1" |
+    jq -r --arg zone "$2" '[.[] | select((.zoneId // .zone // "") == $zone) | (.name // .fqdn // empty)] | join(",")' 2>/dev/null || true
+}
+
+wait_master_out_of_zone() {
+  local service="$1" label zone deadline
+  case "${service}" in
+    pg) label="PostgreSQL" ;;
+    redis) label="Valkey" ;;
+    *) label="${service}" ;;
+  esac
+  deadline=$(( $(date +%s) + DB_FAILOVER_TIMEOUT ))
+  while [[ $(date +%s) -lt ${deadline} ]]; do
+    zone="$(db_master_zone "${service}")"
+    if [[ -n "${zone}" && "${zone}" != "${ZONE}" ]]; then
+      log "${label}: мастер теперь в ${zone}"
+      return 0
+    fi
+    sleep 5
+  done
+  log "WARN: ${label}: мастер не вышел из ${ZONE} за ${DB_FAILOVER_TIMEOUT} с"
+  return 1
+}
+
+# Мастер managed-БД живёт на отдельной ВМ и вместе с узлом зоны не падает.
+# Похостовой остановки в API нет, поэтому мастер принудительно уводится в
+# живую зону: PostgreSQL — start-failover с явной репликой, Valkey —
+# switch-from-hostnames.
+failover_db_masters() {
+  local master_zone replica hosts
+
+  master_zone="$(db_master_zone pg)"
+  if [[ "${master_zone}" != "${ZONE}" ]]; then
+    log "PostgreSQL: мастер в ${master_zone:-неизвестной зоне}, уводить не нужно"
+  else
+    replica="$(pg_hosts_json | jq -r --arg zone "${ZONE}" '
+      [.[] | select(((.role // "") | ascii_upcase) == "REPLICA")
+       | select((.zoneId // .zone // "") != $zone)
+       | select(((.health // "ALIVE") | ascii_upcase) == "ALIVE")
+       | (.name // .fqdn // empty)][0] // empty' 2>/dev/null || true)"
+    if [[ -z "${replica}" ]]; then
+      log "WARN: PostgreSQL: мастер в ${ZONE}, но живой реплики вне зоны нет"
+    else
+      log "PostgreSQL: мастер в ${ZONE}, перевожу на ${replica}"
+      if yc managed-postgresql cluster start-failover \
+        --cluster-name "${PG_CLUSTER}" --host "${replica}" >/dev/null 2>&1; then
+        wait_master_out_of_zone pg || true
+      else
+        log "WARN: PostgreSQL: start-failover завершился ошибкой"
+      fi
+    fi
+  fi
+
+  master_zone="$(db_master_zone redis)"
+  if [[ "${master_zone}" != "${ZONE}" ]]; then
+    log "Valkey: мастер в ${master_zone:-неизвестной зоне}, уводить не нужно"
+  else
+    hosts="$(db_hosts_in_zone redis "${ZONE}")"
+    if [[ -z "${hosts}" ]]; then
+      log "WARN: Valkey: мастер в ${ZONE}, но имя хоста не найдено"
+    else
+      log "Valkey: мастер в ${ZONE}, перевожу с хоста ${hosts}"
+      if yc managed-redis cluster start-failover --cluster-name "${REDIS_CLUSTER}" \
+        --failover-type switch-from-hostnames --hostnames "${hosts}" >/dev/null 2>&1; then
+        wait_master_out_of_zone redis || true
+      else
+        log "WARN: Valkey: start-failover завершился ошибкой"
+      fi
+    fi
+  fi
 }
 
 instance_status() {
@@ -308,6 +413,7 @@ snapshot() {
     echo "Контроллеры Kafka (Ready из 3): $(kafka_pool_ready controller || echo n/a)"
     echo "Kafka under-replicated partitions: $(kafka_under_replicated || echo n/a)"
     echo "PostgreSQL: $(pg_hosts || echo n/a)"
+    echo "Valkey: $(redis_hosts || echo n/a)"
     echo
     echo "Поды по зонам (namespace/зона=количество):"
     pod_zone_table | zone_counts
@@ -386,6 +492,8 @@ log "Снимаю состояние до отказа"
 snapshot "${LOG}"
 
 ch_before="$(ch_alive_replicas || true)"
+pg_before="$(pg_hosts || true)"
+redis_before="$(redis_hosts || true)"
 brokers_before="$(kafka_pool_ready broker || true)"
 pods_in_zone_before="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
 
@@ -407,8 +515,12 @@ log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${
 yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
   die "yc compute instance stop завершился ошибкой — проверьте ВМ ${instance_id}"
 
+log "Увожу мастер PostgreSQL и Valkey из зоны ${ZONE}"
+failover_db_masters
+
 t_notready=""
 t_stopped=""
+t_db_failover=""
 t_sentry_fail=""
 t_ch_degraded=""
 t_node_ready=""
@@ -417,6 +529,8 @@ t_sentry_ok=""
 t_kafka_degraded=""
 t_kafka_ok=""
 t_urfz_zero=""
+
+t_db_failover="$(elapsed)"
 
 deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
 while [[ $(date +%s) -lt ${deadline} ]]; do
@@ -526,6 +640,8 @@ snapshot "${LOG}"
 
 code_after="$(sentry_status)"
 ch_after="$(ch_alive_replicas || true)"
+pg_after="$(pg_hosts || true)"
+redis_after="$(redis_hosts || true)"
 brokers_after="$(kafka_pool_ready broker || true)"
 controllers_after="$(kafka_pool_ready controller || true)"
 zone_running_after="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone && $5 == "Running"' | wc -l)"
@@ -553,6 +669,7 @@ cat >"${REPORT_JSON}" <<EOF
   "timings_s": {
     "not_ready": ${t_notready:-null},
     "instance_stopped": ${t_stopped:-null},
+    "db_master_failover": ${t_db_failover:-null},
     "sentry_unavailable": ${t_sentry_fail:-null},
     "clickhouse_replicas_below_3": ${t_ch_degraded:-null},
     "node_ready": ${t_node_ready:-null},
@@ -565,6 +682,8 @@ cat >"${REPORT_JSON}" <<EOF
   },
   "before": {
     "clickhouse_alive_replicas": ${ch_before:-null},
+    "postgresql_hosts": "${pg_before}",
+    "valkey_hosts": "${redis_before}",
     "kafka_brokers_ready": ${brokers_before:-null},
     "pods_running_in_zone": ${pods_in_zone_before}
   },
@@ -572,6 +691,8 @@ cat >"${REPORT_JSON}" <<EOF
     "sentry_http": "${code_after}",
     "sentry_ok": ${sentry_ok_after},
     "clickhouse_alive_replicas": ${ch_after:-null},
+    "postgresql_hosts": "${pg_after}",
+    "valkey_hosts": "${redis_after}",
     "kafka_brokers_ready": ${brokers_after:-null},
     "kafka_controllers_ready": ${controllers_after:-null},
     "kafka_under_replicated": "${ur_after:-n/a}",
@@ -599,6 +720,7 @@ cat >"${REPORT_MD}" <<EOF
 | Событие | С, от остановки |
 |---|---|
 | ВМ остановлена | $(fmt "${t_stopped}") |
+| Мастер PostgreSQL и Valkey уведён из зоны | $(fmt "${t_db_failover}") |
 | Узел \`NotReady\` | $(fmt "${t_notready}") |
 | Sentry не отвечает | $(fmt "${t_sentry_fail}") |
 | Реплик ClickHouse меньше 3 | $(fmt "${t_ch_degraded}") |
@@ -621,7 +743,8 @@ cat >"${REPORT_MD}" <<EOF
 | Under-replicated partitions | — | $(fmt "${ur_after}") |
 | Подов зоны Running | ${pods_in_zone_before} | ${zone_running_after} |
 | Sentry HTTP | — | ${code_after} |
-| PostgreSQL | $(pg_hosts || echo n/a) | $(pg_hosts || echo n/a) |
+| PostgreSQL (хост=зона/роль/состояние) | $(fmt "${pg_before:-n/a}") | $(fmt "${pg_after:-n/a}") |
+| Valkey (хост=зона/роль/состояние) | $(fmt "${redis_before:-n/a}") | $(fmt "${redis_after:-n/a}") |
 
 Сырые снимки состояния — в [snapshot.log](snapshot.log).
 
