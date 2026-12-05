@@ -54,6 +54,7 @@
   "gnetId": 13941,
   "graphTooltip": 0,
   "id": null,
+  "uid": "sentry-overview",
   "iteration": 1613936255400,
   "links": [],
   "panels": [
@@ -807,13 +808,23 @@
   "templating": {
     "list": [
       {
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "VictoriaMetrics",
+          "value": "VictoriaMetrics"
+        },
         "hide": 0,
         "includeAll": false,
         "label": "Data Source",
         "multi": false,
         "name": "DS_PROMETHEUS",
-        "options": [],
+        "options": [
+          {
+            "selected": true,
+            "text": "VictoriaMetrics",
+            "value": "VictoriaMetrics"
+          }
+        ],
         "query": "prometheus",
         "queryValue": "",
         "refresh": 1,
@@ -945,7 +956,6 @@
   },
   "timezone": "",
   "title": "Sentry Issues & Events Overview",
-  "uid": null,
   "version": 8,
   "description": "Grafana dashboard for Sentry Prometheus Exporter Portable template: select Prometheus/VictoriaMetrics datasource on import."
 }
