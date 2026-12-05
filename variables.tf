@@ -24,6 +24,17 @@ variable "external_kafka_provisioning_enabled" {
   default     = true
 }
 
+variable "relay_kafka_compression" {
+  description = "Kafka compression.type for the relay producer (lz4, zstd, snappy, gzip, none)"
+  type        = string
+  default     = "lz4"
+
+  validation {
+    condition     = contains(["lz4", "zstd", "snappy", "gzip", "none"], var.relay_kafka_compression)
+    error_message = "Допустимые значения: lz4, zstd, snappy, gzip, none."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Yandex Managed PostgreSQL
 # ---------------------------------------------------------------------------
