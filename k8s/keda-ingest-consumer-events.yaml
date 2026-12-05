@@ -6,9 +6,10 @@
 # скейлим. Метрику отдаёт kafka-exporter Strimzi (`kafka_consumergroup_lag`),
 # её скрейпит VMAgent (§7.1), а KEDA читает из VMSingle.
 #
-# Группа `taskworker-ingest` в Kafka больше не существует: задачи воркеров
-# Sentry 36 идут через taskbroker, поэтому старый триггер по её лагу никогда
-# бы не сработал.
+# Группа `taskworker-ingest` — следующее звено конвейера (taskbroker →
+# taskworker), поэтому здесь её нет: этот ScaledObject поднимает только
+# ingest-consumer, а пул воркеров скейлит k8s/keda-taskworker.yaml по лагу
+# топика `taskworker-ingest`.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:

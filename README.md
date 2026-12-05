@@ -213,11 +213,12 @@ kubectl -n keda get pods
 kubectl get crd | grep "keda.sh"
 ```
 
-Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Для snuba-консьюмеров есть отдельный [k8s/keda-snuba-consumers.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-snuba-consumers.yaml) — скейлит группы `snuba-consumers` и `transactions_group` по лагу. Применяются после установки Sentry (§6) и мониторинга (§3, §7.1):
+Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Для snuba-консьюмеров есть отдельный [k8s/keda-snuba-consumers.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-snuba-consumers.yaml) — скейлит группы `snuba-consumers` и `transactions_group` по лагу. Третий манифест, [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml), поднимает пул `sentry-taskworker-ingest` по лагу топика `taskworker-ingest`. Применяются после установки Sentry (§6) и мониторинга (§3, §7.1):
 
 ```bash
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 kubectl apply -f k8s/keda-snuba-consumers.yaml
+kubectl apply -f k8s/keda-taskworker.yaml
 kubectl -n sentry get scaledobject
 kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
 ```
@@ -437,14 +438,29 @@ Snuba-консьюмеры (`snuba-consumers` и `transactions_group`) скей�
 kubectl apply -f k8s/keda-snuba-consumers.yaml
 ```
 
+Пул `sentry-taskworker-ingest` — последнее звено перед nodestore — скейлится третьим манифестом по лагу топика `taskworker-ingest`:
+
+```bash
+kubectl apply -f k8s/keda-taskworker.yaml
+```
+
+- **scaleTargetRef:** `sentry-taskworker-ingest`, **minReplicaCount:** 1, **maxReplicaCount:** 12
+- **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="taskworker-ingest", topic="taskworker-ingest"}`, порог `5000` (столько событий бэклога на под), activation-порог `500`
+- **Второй триггер:** CPU, 80% utilization
+- В `values_sentry.yaml.tpl` у этого пула выключен HPA чарта (`taskWorker.workers[ingest].autoscaling.enabled: false`): HPA и KEDA на одном Deployment перетягивают `replicas`
+
+Ключевой момент: воркер не читает Kafka сам, задачи ему отдаёт `sentry-taskbroker-ingest` по gRPC, поэтому партиции топика здесь ни при чём — параллелизм задаётся числом подов. Если лаг растёт, а поды не появляются, смотрите троттлинг брокера: `container_cpu_cfs_throttled_periods_total` на `sentry-taskbroker-ingest`.
+
 Проверка:
 
 ```bash
 kubectl -n sentry get scaledobject ingest-consumer-events
 kubectl -n sentry get hpa keda-hpa-ingest-consumer-events
+kubectl -n sentry get scaledobject taskworker-ingest
+kubectl -n sentry get hpa keda-hpa-taskworker-ingest
 ```
 
-> Триггер по группе `taskworker-ingest` убран: в Sentry 36 задачи воркеров идут через taskbroker, а не через Kafka, поэтому лаг этой группы ничего не показывает.
+> Триггер по группе `taskworker-ingest` в ScaledObject для ingest-consumer не ставится: это следующее звено конвейера. С Sentry 36 топик читает `sentry-taskbroker-ingest` (consumer group `taskworker-ingest`), а воркерам задачи уходят по gRPC, поэтому по этой группе скейлится отдельный ScaledObject — [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml) (§4.1).
 
 ### 7. Мониторинг Sentry (Prometheus exporter)
 
@@ -952,18 +968,28 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 - Один процесс консьюмера обрабатывает ~20–28 событий/с (упирается в CPU и
   S3-запись на событие), поэтому ёмкость ≈ `партиции × процессы/под × 25`.
-- Потолок стенда — не relay и не ingest-consumer, а пул `taskworker-ingest`:
+- Потолок стенда — не relay и не ingest-consumer, а пул `sentry-taskworker-ingest`:
   под на 2 CPU обрабатывает ~20 событий/с, четыре пода дают ~85 событий/с.
   Пока этот пул меньше потока, события копятся в `taskworker-ingest`, а не в
-  `ingest-events`, и `objects/event` в отчёте падает. Рычаг —
-  `taskWorker.autoscaling.maxReplicas` в `values_sentry.yaml.tpl` (сейчас 4)
-  и `taskWorker.workers[ingest].replicas`.
+  `ingest-events`, и `objects/event` в отчёте падает. Теперь реплики этого
+  пула считает KEDA по лагу топика (`k8s/keda-taskworker.yaml`, до 12 подов),
+  а не HPA чарта по CPU: `taskWorker.workers[ingest].autoscaling.enabled:
+  false`. Замер ~20 событий/с на под снят при четырёх подах и мог быть
+  ограничен сверху диспетчером `sentry-taskbroker-ingest` (500m CPU, SQLite,
+  один писатель) — поэтому лимит брокера поднят до 1 CPU, и при разборе
+  нового потолка первым делом смотрите его троттлинг.
 - Партиции — жёсткий потолок параллелизма, а не только числа подов: под не
   обрабатывает больше партиций, чем у него процессов, поэтому
   `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml` держите равным
   `numPartitions` в `templatefile.tf` (сейчас 24). Замер группы при 24 подах
   и `concurrency: 2` показал 26 членов: процессы внутри пода делят одно
   членство, и каждый под получает по партиции.
+- Партиции не лечат пул воркеров задач: `numPartitions` в `templatefile.tf`
+  — одно значение на все топики чарта (`ingest-events`, `events`,
+  `transactions`, `taskworker-*`, outcomes и остальные), так что рост до 48
+  умножает сегменты, индексы и файловые дескрипторы на трёх брокерах, а
+  `sentry-taskworker-ingest` Kafka не читает вовсе. Его параллелизм —
+  число подов, а не партиций.
 - Поднимать группу нужно одним шагом: постепенный scale-up HPA (по 4 пода)
   даёт пять-шесть ревизий группы подряд, и на каждой arroyo успевает словить
   таймаут коммита офсетов. Политика scale-up в `k8s/keda-ingest-consumer-events.yaml`
@@ -1006,7 +1032,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 | Kafka | 6 партиций, брокер 1 CPU / 2 GiB, том 10 GiB | 24 партиции, брокер 2 CPU / 4 GiB (лимит 4 / 12 GiB), том 64 GiB, контроллеры 500m / 1 GiB (лимит 2 / 3 GiB) |
 | ingest-consumer | 2 процесса, лимит 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU |
 | relay | лимит 500m, HPA до 3 | лимит 2 CPU, HPA до 8 |
-| taskWorker | 1 реплика | 1–4 реплики по CPU (HPA чарта) |
+| taskWorker | 1 реплика | `ingest` — до 12 реплик по лагу (KEDA), остальные три пула — 1–4 по CPU (HPA чарта) |
 | snuba consumers | 1 реплика × 1 процесс | 1–8 реплик по лагу (KEDA), rust-consumer без `--processes` |
 | Redis | 3 GiB, AOF, в кластере | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 2 хоста в A и D, persistence off, `ALLKEYS_LRU` |
 | PostgreSQL | `s2.micro` (2 vCPU / 8 GiB) | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 2 хоста в A и D |
@@ -1014,17 +1040,22 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 Автоскейлинг распределён по типу нагрузки:
 
-- **Kafka lag (KEDA):** `ingest-consumer-events` (топик `ingest-events`) и
-  snuba-консьюмеры (`snuba-consumers`, `transactions_group`).
-- **CPU (HPA):** relay, web и taskWorker. Taskworker берёт задачи из
-  taskbroker по gRPC, а не из Kafka, поэтому лаг Kafka для него не метрика.
+- **Kafka lag (KEDA):** `ingest-consumer-events` (топик `ingest-events`),
+  `sentry-taskworker-ingest` (топик `taskworker-ingest`) и snuba-консьюмеры
+  (`snuba-consumers`, `transactions_group`).
+- **CPU (HPA):** relay, web и пулы воркеров задач `default`, `long`,
+  `products`. У пула `ingest` HPA выключен: его реплики считает KEDA по лагу,
+  потому что воркер задачи из Kafka не читает — их отдаёт taskbroker по gRPC,
+  и лаг `ingest-events` про этот участок ничего не говорит.
 
 Куда расти дальше, если ~700 событий/с мало:
 
-- пул `taskworker-ingest`: четыре пода × 2 CPU обрабатывают ~85 событий/с,
-  поэтому события копятся в топике `taskworker-ingest`, хотя relay принимает
-  700+ событий/с. Поднимайте `taskWorker.autoscaling.maxReplicas` в
-  `values_sentry.yaml.tpl` — это первый по важности рычаг;
+- пул `sentry-taskworker-ingest` теперь растёт сам по лагу топика
+  `taskworker-ingest` (KEDA, до 12 подов) — это первый рычаг и он уже
+  включён. Дальше упирается не в число подов, а в CPU: 12 × лимит 2 CPU —
+  это 24 vCPU при 5 узлах по 8 vCPU, а Kafka и ClickHouse должны остаться
+  с запасом. Следующий шаг — узлы крупнее или больше узлов, а не
+  `maxReplicaCount`;
 - больше партиций `ingest-events` (и пропорционально `maxReplicaCount`):
   параллелизм консьюмера ограничен числом партиций, а не размером узлов;
 - ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две

@@ -253,13 +253,20 @@ sentry:
     # (ClickHouse, Keeper, Kafka) тоже SSD.
     persistence:
       storageClass: yc-network-ssd
+    # Диспетчер между топиком `taskworker-ingest` и пулом воркеров: один под
+    # на SQLite (реплик не добавить, база — один писатель), плюс 64+64
+    # соединения жёстко зашиты в taskbroker. На прогоне 800 событий/с пул из
+    # четырёх воркеров разгребал ~85 событий/с, и замер не разделяет, кто был
+    # потолком — воркеры или брокер с лимитом 500m. Лимит поднят заранее:
+    # 500m на диспетчер, который кормит десяток воркеров, — очевидный
+    # дисбаланс. Троттлинг виден по `container_cpu_cfs_throttled_periods_total`.
     resources:
       requests:
         cpu: 100m
         memory: 128Mi
       limits:
-        cpu: 500m
-        memory: 512Mi
+        cpu: "1"
+        memory: 1Gi
   web:
     resources:
       requests:
@@ -276,15 +283,43 @@ sentry:
   taskWorker:
     livenessProbe:
       initialDelaySeconds: 30
-    # Скейлится обычным HPA по CPU: воркер берёт задачи из taskbroker'а по
-    # gRPC, а не из Kafka, поэтому Kafka lag для него не метрика. Дефолтная
-    # одна реплика не разгребает очередь группировки на высоком потоке.
+    # Воркеры разделены по брокерам задач: default, ingest, long, products.
+    # Конвейер событий разгребает только `ingest`, поэтому репликами именно
+    # его управляет KEDA по лагу топика `taskworker-ingest`
+    # (k8s/keda-taskworker.yaml): лаг показывает размер бэклога сразу, а CPU
+    # пода — запаздывающий сигнал. Остальные три пула остаются на HPA чарта.
+    # У `ingest` HPA выключен точечно: HPA и KEDA на одном Deployment
+    # перетягивали бы `replicas` друг у друга.
     replicas: 2
+    concurrency: 4
     autoscaling:
       enabled: true
       minReplicas: 1
       maxReplicas: 4
       targetCPUUtilizationPercentage: 60
+    workers:
+      - name: default
+        brokerName: default
+        brokerReplicas: 1
+        concurrency: 4
+        replicas: 2
+      - name: ingest
+        brokerName: ingest
+        brokerReplicas: 1
+        concurrency: 4
+        replicas: 2
+        autoscaling:
+          enabled: false
+      - name: long
+        brokerName: long
+        brokerReplicas: 1
+        concurrency: 4
+        replicas: 2
+      - name: products
+        brokerName: products
+        brokerReplicas: 1
+        concurrency: 4
+        replicas: 2
     resources:
       requests:
         cpu: 300m
