@@ -14,10 +14,15 @@ jobs:
       version: ${{ steps.semver.outputs.version }}
       tag: ${{ steps.semver.outputs.tag }}
     steps:
+      # actions/checkout инициализирует репозиторий с SHA-1 и не работает с
+      # репозиториями в формате SHA-256: fetch падает с
+      # "fatal: mismatched algorithms: client sha1; server sha256"
+      # (https://github.com/actions/checkout/issues/1843).
+      # git clone определяет формат объектов удалённого репозитория сам.
       - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+        run: |
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git checkout --force -B "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
       - name: Create Semver Release
         id: semver
@@ -48,7 +53,9 @@ jobs:
             dockerfile: demo/demo-python/Dockerfile
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        run: |
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git checkout --force -B "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
       - name: Login to GHCR
         uses: docker/login-action@v3
