@@ -4,11 +4,12 @@
 # `sentry-ingest-consumer-events`. Лаг этой группы — прямой показатель того,
 # что консьюмер не успевает за потоком событий, поэтому именно по нему и
 # скейлим. Метрику отдаёт kafka-exporter Strimzi (`kafka_consumergroup_lag`),
-# её скрейпит VMAgent (§7.1), а KEDA читает из VMSingle.
+# её скрейпит VMAgent (§6.1), а KEDA читает из VMSingle.
 #
-# Группа `taskworker-ingest` в Kafka больше не существует: задачи воркеров
-# Sentry 36 идут через taskbroker, поэтому старый триггер по её лагу никогда
-# бы не сработал.
+# Группа `taskworker-ingest` — следующее звено конвейера (taskbroker →
+# taskworker), поэтому здесь её нет: этот ScaledObject поднимает только
+# ingest-consumer, а пул воркеров скейлит k8s/keda-taskworker.yaml по лагу
+# топика `taskworker-ingest`.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -18,15 +19,37 @@ spec:
   scaleTargetRef:
     name: sentry-ingest-consumer-events
   minReplicaCount: 1
-  maxReplicaCount: 6
+  # Партиции — жёсткий потолок параллелизма. Замер: под с `--processes 2`
+  # занимает одно членство в группе, а партиции, попавшие этому членству,
+  # делятся между двумя процессами. Поэтому подов должно быть вдвое меньше
+  # числа партиций: при 48 партициях это 24 пода по 2 партиции, по одной на
+  # процесс. При 48 подах каждый под получал одну партицию, второй процесс
+  # простаивал, а группа вдвое чаще ребалансилась и держала вдвое больше
+  # соединений с брокерами. Пропускную способность считайте по процессам:
+  # поды × concurrency × ~20–28 событий/с.
+  maxReplicaCount: 24
   # pollingInterval и cooldownPeriod не заданы намеренно: KEDA 2.21 применяет
   # их только при minReplicaCount: 0 (scale-to-zero), а с minReplicaCount: 1
   # они инертны и печатают предупреждение при kubectl apply.
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
+        # Нагрузочный прогон 800 событий/с показал, почему нельзя поднимать
+        # группу постепенно. Дефолтный HPA добавляет не больше 4 подов за шаг,
+        # то есть 5–6 ревизий группы на 24 партиции подряд. На каждой ревизии
+        # arroyo в assignment callback ловил
+        # `KafkaError{code=_TIMED_OUT, ... Failed to get committed offsets}` и
+        # под падал (29 рестартов за 20 минут, лаг только рос). Политика ниже
+        # снимает ограничение по шагу: HPA может добавить все 24 пода сразу.
+        # Сколько добавить, решает лаг: при пороге 5000 лаг 327 тыс. даёт
+        # максимум, лаг 15 тыс. — три пода.
         scaleUp:
-          stabilizationWindowSeconds: 60
+          stabilizationWindowSeconds: 0
+          selectPolicy: Max
+          policies:
+            - type: Pods
+              value: 24
+              periodSeconds: 60
         scaleDown:
           stabilizationWindowSeconds: 300
   triggers:

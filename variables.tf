@@ -5,6 +5,12 @@ variable "folder_id" {
 }
 
 
+variable "sentry_cleanup_days" {
+  description = "Sentry data retention in days (cleanup job); the nodestore bucket expires objects one day later"
+  type        = number
+  default     = 90
+}
+
 variable "sentry_incluster_kafka_enabled" {
   description = "Use in-chart Kafka instead of external Strimzi Kafka"
   type        = bool
@@ -16,6 +22,17 @@ variable "external_kafka_provisioning_enabled" {
   description = "Enable Sentry Helm externalKafka topic provisioning job"
   type        = bool
   default     = true
+}
+
+variable "relay_kafka_compression" {
+  description = "Kafka compression.type for the relay producer (lz4, zstd, snappy, gzip, none)"
+  type        = string
+  default     = "lz4"
+
+  validation {
+    condition     = contains(["lz4", "zstd", "snappy", "gzip", "none"], var.relay_kafka_compression)
+    error_message = "Допустимые значения: lz4, zstd, snappy, gzip, none."
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -49,12 +66,6 @@ variable "managed_redis_name" {
   description = "Managed Redis cluster name"
   type        = string
   default     = "sentry-redis-managed"
-}
-
-variable "managed_redis_user" {
-  description = "Managed Redis username for Sentry"
-  type        = string
-  default     = "sentry"
 }
 
 variable "managed_redis_password" {

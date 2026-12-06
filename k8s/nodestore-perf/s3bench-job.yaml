@@ -1,0 +1,63 @@
+# Job прямого замера Object Storage (PUT/GET в бакет nodestore).
+# Рендерится scripts/test-nodestore-perf.sh; S3-креды берутся из Secret
+# nodestore-perf-env.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __JOB_NAME__
+  namespace: sentry
+  labels:
+    app: nodestore-perf
+    role: s3bench
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: __ACTIVE_DEADLINE__
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: nodestore-perf
+        role: s3bench
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: s3bench
+          image: python:3.12-slim
+          command:
+            - sh
+            - -c
+          args:
+            - >-
+              pip install --quiet --no-cache-dir 'boto3>=1.35,<2' 'zstandard>=0.22,<1' &&
+              python /opt/perf/s3bench.py
+          envFrom:
+            - secretRef:
+                name: nodestore-perf-env
+          env:
+            - name: MODE
+              value: "__MODE__"
+            - name: OBJECTS
+              value: "__OBJECTS__"
+            - name: OBJECT_BYTES
+              value: "__OBJECT_BYTES__"
+            - name: CONCURRENCY
+              value: "__CONCURRENCY__"
+            - name: COMPRESSION
+              value: "true"
+            - name: CLEANUP
+              value: "true"
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: scripts
+              mountPath: /opt/perf
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: nodestore-perf

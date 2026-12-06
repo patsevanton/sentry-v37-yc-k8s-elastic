@@ -1,0 +1,83 @@
+# Автоскейлинг snuba-консьюмеров по Kafka lag.
+#
+# `sentry-ingest-consumer-events` складывает разобранные события в топики
+# `events` и `transactions`, откуда их читают snuba-консьюмеры и пишут в
+# ClickHouse. Лаг этих групп показывает, успевает ли запись в ClickHouse:
+# при высоком потоке событий один под snuba с одним процессом становится следующим
+# узким местом после ingest-консьюмера.
+#
+# Группы взяты из аргументов чарта 37.0.0 (`--consumer-group` в
+# templates/snuba/deployment-snuba-consumer.yaml и
+# deployment-snuba-transactions-consumer.yaml). Метрику отдаёт kafka-exporter
+# Strimzi, её скрейпит VMAgent, KEDA читает из VMSingle.
+#
+# Реплики в values_sentry.yaml.tpl (`snuba.consumer.replicas`,
+# `snuba.transactionsConsumer.replicas`) — только стартовое значение:
+# после установки репликами управляет KEDA.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: snuba-consumer
+  namespace: sentry
+spec:
+  scaleTargetRef:
+    name: sentry-snuba-consumer
+  minReplicaCount: 1
+  # В топике `events` 24 партиции — вдвое больше, чем подов: узкое место —
+  # запись в ClickHouse, а не число партиций, и 12 подов rust-consumer
+  # закрывают поток событий ~1500 событий/с при 2 CPU на под. У `transactions`
+  # 12 партиций ровно по числу подов.
+  maxReplicaCount: 12
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 60
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        query: >-
+          sum(kafka_consumergroup_lag{
+            consumergroup="snuba-consumers"
+          })
+        threshold: "5000"
+        activationThreshold: "500"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "80"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: snuba-transactions-consumer
+  namespace: sentry
+spec:
+  scaleTargetRef:
+    name: sentry-snuba-transactions-consumer
+  minReplicaCount: 1
+  maxReplicaCount: 12
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 60
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        query: >-
+          sum(kafka_consumergroup_lag{
+            consumergroup="transactions_group"
+          })
+        threshold: "5000"
+        activationThreshold: "500"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "80"

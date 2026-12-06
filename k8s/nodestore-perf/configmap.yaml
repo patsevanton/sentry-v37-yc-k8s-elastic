@@ -1,0 +1,594 @@
+# Скрипты нагрузочного теста nodestore. Запускаются Job'ами из этого каталога,
+# оркестрация — scripts/test-nodestore-perf.sh.
+#
+# loadgen.py  — события через Sentry SDK (проверяет весь путь ingest → node).
+# s3bench.py  — PUT/GET напрямую в бакет (latency Object Storage без Sentry).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nodestore-perf
+  namespace: sentry
+  labels:
+    app: nodestore-perf
+data:
+  loadgen.py: |
+    #!/usr/bin/env python3
+    """Генератор событий для замера nodestore под нагрузкой.
+
+    Отправляет события в Sentry с заданной интенсивностью и печатает отчёт
+    строкой `REPORT_JSON: {...}`. Если заданы S3_* и STAT_BUCKET=true,
+    дополнительно считает объекты и байты в бакете до и после прогона:
+    разница показывает, сколько объектов на событие пишет nodestore.
+
+    Переменные окружения: SENTRY_DSN (обязательна), RPS, DURATION_SECONDS,
+    WARMUP_SECONDS, SETTLE_SECONDS, WORKERS, EVENT_BYTES, REPORT_PATH, STAT_BUCKET,
+    S3_BUCKET, S3_PREFIX, S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY,
+    SHARD_COUNT, SHARD_INDEX, RAMP_SECONDS, TRANSACTION_RATIO.
+    """
+    import json
+    import os
+    import sys
+    import threading
+    import time
+    import uuid
+
+    import sentry_sdk
+
+
+    def env_float(name: str, default: float) -> float:
+        return float(os.getenv(name, str(default)))
+
+
+    def env_int(name: str, default: int) -> int:
+        return int(os.getenv(name, str(default)))
+
+
+    def env_bool(name: str, default: bool) -> bool:
+        return os.getenv(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+    RPS = env_float("RPS", 20)
+    DURATION = env_int("DURATION_SECONDS", 300)
+    WARMUP = env_int("WARMUP_SECONDS", 30)
+    SETTLE = env_int("SETTLE_SECONDS", 60)
+    WORKERS = max(1, env_int("WORKERS", 4))
+    EVENT_BYTES = env_int("EVENT_BYTES", 12000)
+    # Шардирование нагрузки: один и тот же RPS делится между SHARD_COUNT
+    # подами, каждый шард получает свой SHARD_INDEX. Так тест упирается в
+    # Sentry, а не в CPU одного генератора.
+    SHARD_COUNT = max(1, env_int("SHARD_COUNT", 1))
+    SHARD_INDEX = env_int("SHARD_INDEX", 0) % SHARD_COUNT
+    RPS_PER_SHARD = RPS / SHARD_COUNT
+    # Плавный выход на целевую интенсивность: без него первые секунды после
+    # прогрева дают всплеск 429 и лаг, который потом долго рассасывается.
+    RAMP = max(0, env_int("RAMP_SECONDS", 0))
+    TRANSACTION_RATIO = min(1.0, max(0.0, env_float("TRANSACTION_RATIO", 0.0)))
+    REPORT_PATH = os.getenv("REPORT_PATH", "/tmp/loadgen-report.json")
+
+    # Список DSN, по одному на проект. Sentry пишет событие в партицию
+    # топика `events` по ключу проекта, поэтому один DSN — это одна партиция:
+    # ни партиции, ни консьюмеры не дают ничего, весь поток событий уходит
+    # в один брокер, его лог растёт на ~13 ГиБ в час, retention не успевает
+    # удалять сегменты, ISR схлопывается и продюсеры получают таймауты.
+    # Несколько проектов распределяют поток событий по партициям.
+    DSN_LIST = [
+        item.strip()
+        for item in os.environ.get(
+            "SENTRY_DSNS", os.environ.get("SENTRY_DSN", "")
+        ).replace(",", " ").split()
+        if item.strip()
+    ]
+    if not DSN_LIST:
+        print("ERROR: SENTRY_DSNS or SENTRY_DSN is not set", file=sys.stderr)
+        sys.exit(2)
+
+    # Один пул на процесс: генерировать EVENT_BYTES на каждое событие дорого
+    # по CPU. hex от urandom даёт ~4 бита энтропии на символ, поэтому zstd
+    # сжимает payload примерно вдвое — ближе к реальным событиям, чем
+    # повторяющийся текст.
+    _POOL = os.urandom((EVENT_BYTES + 4096) // 2).hex()
+
+
+    def make_blob(index: int) -> str:
+        offset = (index * 97) % 512
+        return _POOL[offset:offset + EVENT_BYTES]
+
+
+    def make_event(index: int) -> dict:
+        return {
+            "event_id": uuid.uuid4().hex,
+            "timestamp": time.time(),
+            "level": "error",
+            "platform": "python",
+            "logger": "nodestore-perf",
+            "transaction": f"perf-{index % 16}",
+            "environment": "perf",
+            "release": "nodestore-perf@1.0.0",
+            "message": f"nodestore perf event {index}",
+            "fingerprint": ["nodestore-perf", str(index % 5000)],
+            "tags": {"test": "nodestore-perf", "shard": str(SHARD_INDEX)},
+            "exception": {
+                "values": [{
+                    "type": "RuntimeError",
+                    "value": f"nodestore perf failure {index}",
+                    "mechanism": {"type": "generic", "handled": False},
+                    "stacktrace": {"frames": [{
+                        "filename": "loadgen.py",
+                        "function": "worker",
+                        "lineno": 1,
+                        "in_app": True,
+                    }]},
+                }],
+            },
+            "extra": {"blob": make_blob(index), "index": index},
+        }
+
+    def make_transaction(index: int) -> dict:
+        started = time.time()
+        return {
+            "event_id": uuid.uuid4().hex,
+            "type": "transaction",
+            "transaction": f"perf-tx-{index % 16}",
+            "start_timestamp": started,
+            "timestamp": started + 0.05,
+            "environment": "perf",
+            "release": "nodestore-perf@1.0.0",
+            "platform": "python",
+            "tags": {"test": "nodestore-perf", "shard": str(SHARD_INDEX)},
+            "contexts": {
+                "trace": {
+                    "trace_id": uuid.uuid4().hex,
+                    "span_id": uuid.uuid4().hex[:16],
+                    "op": "http.server",
+                    "status": "ok",
+                },
+            },
+            "measurements": {"lcp": {"value": 50.0, "unit": "millisecond"}},
+            "extra": {"blob": make_blob(index), "index": index},
+        }
+
+
+    def bucket_stat() -> dict | None:
+        if not env_bool("STAT_BUCKET", True):
+            return None
+        bucket = os.getenv("S3_BUCKET", "")
+        if not bucket:
+            return {"error": "S3_BUCKET is not set"}
+        try:
+            import boto3
+            from botocore.config import Config
+        except Exception as exc:  # pragma: no cover - зависит от image
+            return {"error": f"boto3 unavailable: {exc}"}
+        try:
+            client = boto3.client(
+                "s3",
+                endpoint_url=os.getenv("S3_ENDPOINT") or None,
+                region_name=os.getenv("S3_REGION", "ru-central1"),
+                aws_access_key_id=os.getenv("S3_ACCESS_KEY_ID") or None,
+                aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY") or None,
+                config=Config(retries={"mode": "standard", "max_attempts": 3}),
+            )
+            # Листинг идёт по всему бакету и на стенде с сотнями тысяч
+            # объектов занимает минуты, а под нагрузкой S3 отвечает медленнее.
+            # Без ограничения шард 0 мог застрять в листинге на десятки минут:
+            # прогон 19:14 UTC так и не дописал REPORT_JSON. Поэтому листинг
+            # прерывается по таймауту и помечается truncated — тогда дельта
+            # объектов не считается, а не выдаётся за измерение.
+            deadline = time.monotonic() + env_float("BUCKET_STAT_TIMEOUT_SECONDS", 180.0)
+            objects = 0
+            size = 0
+            token = None
+            truncated = False
+            while True:
+                kwargs = dict(
+                    Bucket=bucket,
+                    Prefix=os.getenv("S3_PREFIX", "nodestore/"),
+                    MaxKeys=1000,
+                )
+                if token:
+                    kwargs["ContinuationToken"] = token
+                page = client.list_objects_v2(**kwargs)
+                for item in page.get("Contents", []):
+                    objects += 1
+                    size += int(item.get("Size", 0))
+                token = page.get("NextContinuationToken")
+                if not page.get("IsTruncated") or not token:
+                    break
+                if time.monotonic() > deadline:
+                    truncated = True
+                    break
+            if truncated:
+                return {
+                    "objects": objects,
+                    "bytes": size,
+                    "truncated": True,
+                    "error": "листинг бакета прерван по таймауту",
+                }
+            return {"objects": objects, "bytes": size}
+        except Exception as exc:  # листинг не должен ронять тест
+            return {"error": str(exc)}
+
+
+    def percentile(values: list[float], q: float) -> float:
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        pos = int(round((len(ordered) - 1) * q))
+        return ordered[pos]
+
+
+    counters = {
+        "submitted": 0,
+        "submitted_transactions": 0,
+        "rate_limited": 0,
+        "errors": 0,
+    }
+    latencies: list[float] = []
+    lock = threading.Lock()
+
+    # Окно замера выставляется в main() после bucket_stat(): листинг бакета
+    # может занять минуты, и прогрев не должен начаться до него.
+    measure_start = 0.0
+    stop_at = 0.0
+    # Клиенты создаются в main(): по одному на DSN, thread берёт свой по
+    # номеру. Так события разных threads уходят в разные проекты и партиции.
+    clients: list = []
+
+
+    def worker(worker_id: int) -> None:
+        # Индексы не пересекаются между шардами: каждый генерирует свою
+        # последовательность событий.
+        index = SHARD_INDEX + worker_id * SHARD_COUNT
+        client = clients[(SHARD_INDEX * WORKERS + worker_id) % len(clients)]
+        local_submitted = 0
+        local_errors = 0
+        local_transactions = 0
+        local_limited = 0
+        local_latencies: list[float] = []
+        next_at = time.monotonic()
+        # Плавный выход на целевую интенсивность: threads вступают последовательно
+        # внутри окна ramp. Интервал считается как WORKERS / RPS_PER_SHARD.
+        # Формула WORKERS / (RPS * elapsed/RAMP) не годится: на старте
+        # знаменатель почти ноль, и первый sleep уходит на минуты. На прогоне
+        # 600 событий/с с ramp 30 с такая формула съела 256 с из 300, и
+        # генератор отправил 9 событий/с вместо 62; заниженные «фактические
+        # темпы» в отчётах — это недодача генератора, а не потолок стенда.
+        start_at = measure_start + (
+            RAMP * worker_id / WORKERS if RAMP > 0 and WORKERS > 0 else 0.0
+        )
+        interval = WORKERS / RPS_PER_SHARD if RPS_PER_SHARD > 0 else 0.0
+
+        while time.monotonic() < stop_at:
+            now = time.monotonic()
+            if now < measure_start:
+                # Прогрев: интервал ещё не считается, но и события в отчёт
+                # не попадают.
+                time.sleep(min(measure_start - now, 1.0))
+                next_at = time.monotonic()
+                continue
+            if now < start_at:
+                # Своя очередь на входе в ramp.
+                time.sleep(min(start_at - now, 1.0))
+                next_at = time.monotonic()
+                continue
+            is_transaction = TRANSACTION_RATIO > 0 and (
+                (index // SHARD_COUNT) % 1000
+            ) < int(TRANSACTION_RATIO * 1000)
+            started = time.perf_counter()
+            try:
+                payload = make_transaction(index) if is_transaction else make_event(index)
+                event_id = client.capture_event(payload)
+            except Exception as exc:
+                local_errors += 1
+                print(f"capture error: {exc}", file=sys.stderr)
+            else:
+                if event_id is None:
+                    local_limited += 1
+                elif time.monotonic() >= measure_start:
+                    local_submitted += 1
+                    if is_transaction:
+                        local_transactions += 1
+                    local_latencies.append((time.perf_counter() - started) * 1000)
+            index += WORKERS * SHARD_COUNT
+
+            next_at += interval
+            delay = next_at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                # Не копим долг: при перегрузе генератора держим фактический
+                # темп и честно показываем его в отчёте.
+                next_at = time.monotonic()
+
+        with lock:
+            counters["submitted"] += local_submitted
+            counters["submitted_transactions"] += local_transactions
+            counters["rate_limited"] += local_limited
+            counters["errors"] += local_errors
+            latencies.extend(local_latencies)
+
+
+    def main() -> None:
+        global measure_start, stop_at
+
+        clients.extend(
+            sentry_sdk.Client(dsn=dsn, default_integrations=False,
+                              shutdown_timeout=120)
+            for dsn in DSN_LIST
+        )
+
+        before = bucket_stat()
+        measure_start = time.monotonic() + WARMUP
+        stop_at = measure_start + DURATION
+        started = time.monotonic()
+
+        threads = [threading.Thread(target=worker, args=(i,), daemon=True)
+                   for i in range(WORKERS)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        # Окно замера закончилось: flush и settle уже не должны разбавлять
+        # фактический темп (иначе actual_rps занижается на длину settle).
+        measured_elapsed = time.monotonic() - measure_start
+
+        flush_started = time.monotonic()
+        for client in clients:
+            client.flush(timeout=120)
+        flush_seconds = time.monotonic() - flush_started
+
+        # Даём консьюмерам дописать хвост в nodestore, иначе objects/event
+        # занижается: события уже приняты, но объекты ещё не созданы.
+        if SETTLE > 0:
+            print(f"settle: {SETTLE}s", flush=True)
+            time.sleep(SETTLE)
+
+        after = bucket_stat()
+        elapsed = measured_elapsed
+
+        delta = None
+        per_event_objects = None
+        per_event_bytes = None
+        if (
+            before
+            and after
+            and "objects" in before
+            and "objects" in after
+            and not before.get("truncated")
+            and not after.get("truncated")
+        ):
+            delta = {
+                "objects": after["objects"] - before["objects"],
+                "bytes": after["bytes"] - before["bytes"],
+            }
+            if counters["submitted"]:
+                per_event_objects = delta["objects"] / counters["submitted"]
+                per_event_bytes = delta["bytes"] / counters["submitted"]
+
+        report = {
+            "rps_target": RPS,
+            "rps_per_shard": round(RPS_PER_SHARD, 3),
+            "shard_index": SHARD_INDEX,
+            "shard_count": SHARD_COUNT,
+            "duration_seconds": DURATION,
+            "warmup_seconds": WARMUP,
+            "ramp_seconds": RAMP,
+            "settle_seconds": SETTLE,
+            "workers": WORKERS,
+            "dsn_count": len(DSN_LIST),
+            "transaction_ratio": TRANSACTION_RATIO,
+            "event_bytes": EVENT_BYTES,
+            "elapsed_seconds": round(elapsed, 1),
+            "submitted": counters["submitted"],
+            "submitted_transactions": counters["submitted_transactions"],
+            "rate_limited": counters["rate_limited"],
+            "errors": counters["errors"],
+            "actual_rps": round(counters["submitted"] / elapsed, 2) if elapsed > 0 else 0,
+            "capture_latency_ms": {
+                "p50": round(percentile(latencies, 0.50), 2),
+                "p95": round(percentile(latencies, 0.95), 2),
+                "p99": round(percentile(latencies, 0.99), 2),
+                "p99_9": round(percentile(latencies, 0.999), 2),
+                "max": round(max(latencies), 2) if latencies else 0,
+            },
+            "flush_seconds": round(flush_seconds, 2),
+            "bucket_before": before,
+            "bucket_after": after,
+            "bucket_delta": delta,
+            "objects_per_event": round(per_event_objects, 2) if per_event_objects else None,
+            "bytes_per_event": round(per_event_bytes) if per_event_bytes else None,
+        }
+
+        payload = json.dumps(report, ensure_ascii=False)
+        with open(REPORT_PATH, "w", encoding="utf-8") as handle:
+            handle.write(payload + "\n")
+        print("REPORT_JSON: " + payload, flush=True)
+
+
+    if __name__ == "__main__":
+        main()
+  s3bench.py: |
+    #!/usr/bin/env python3
+    """Прямой замер Object Storage: PUT/GET в бакет nodestore.
+
+    Пишет объекты в тот же префикс и с той же раскладкой ключей, что плагин
+    sentry-nodestore-s3, и печатает отчёт строкой `REPORT_JSON: {...}`.
+
+    Переменные окружения: S3_BUCKET (обязательна), S3_ENDPOINT, S3_REGION,
+    S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_PREFIX, MODE (put|mixed|get),
+    OBJECTS, OBJECT_BYTES, CONCURRENCY, COMPRESSION, CLEANUP, REPORT_PATH.
+    """
+    import json
+    import os
+    import sys
+    import threading
+    import time
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    import boto3
+    from botocore.config import Config
+
+    try:
+        import zstandard as zstd
+    except Exception:  # pragma: no cover
+        zstd = None
+
+
+    def env_int(name: str, default: int) -> int:
+        return int(os.getenv(name, str(default)))
+
+
+    def env_bool(name: str, default: bool) -> bool:
+        return os.getenv(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+    BUCKET = os.environ.get("S3_BUCKET", "").strip()
+    if not BUCKET:
+        print("ERROR: S3_BUCKET is not set", file=sys.stderr)
+        sys.exit(2)
+
+    PREFIX = os.getenv("S3_PREFIX", "nodestore/").rstrip("/")
+    MODE = os.getenv("MODE", "mixed").lower()
+    OBJECTS = env_int("OBJECTS", 1000)
+    OBJECT_BYTES = env_int("OBJECT_BYTES", 12000)
+    CONCURRENCY = max(1, env_int("CONCURRENCY", 16))
+    COMPRESSION = env_bool("COMPRESSION", True) and zstd is not None
+    CLEANUP = env_bool("CLEANUP", True)
+    REPORT_PATH = os.getenv("REPORT_PATH", "/tmp/s3bench-report.json")
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=os.getenv("S3_ENDPOINT") or None,
+        region_name=os.getenv("S3_REGION", "ru-central1"),
+        aws_access_key_id=os.getenv("S3_ACCESS_KEY_ID") or None,
+        aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY") or None,
+        config=Config(
+            max_pool_connections=CONCURRENCY * 2,
+            retries={"mode": "standard", "max_attempts": 3},
+        ),
+    )
+
+    _PAYLOAD = (b'{"level":"error","message":"' + b'x' * max(0, OBJECT_BYTES) + b'"}')[:OBJECT_BYTES]
+
+    # ZstdCompressor не потокобезопасен: при shared-инстансе параллельные
+    # put падают с "cannot compress: Context should be init first".
+    # Держим по компрессору на thread.
+    _tls = threading.local()
+
+
+    def _compressor():
+        codec = getattr(_tls, "codec", None)
+        if codec is None:
+            codec = zstd.ZstdCompressor(level=3)
+            _tls.codec = codec
+        return codec
+
+
+    def make_key(index: int) -> str:
+        object_id = uuid.uuid4().hex
+        return f"{PREFIX}/{object_id[:2]}/{object_id[2:6]}/{object_id[6:]}"
+
+
+    def put_one(key: str) -> float:
+        body = _PAYLOAD
+        kwargs = {}
+        if COMPRESSION:
+            compressed = _compressor().compress(_PAYLOAD)
+            if len(compressed) <= len(_PAYLOAD):
+                body = compressed
+                kwargs["ContentEncoding"] = "zstd"
+        started = time.perf_counter()
+        client.put_object(Bucket=BUCKET, Key=key, Body=body, **kwargs)
+        return (time.perf_counter() - started) * 1000
+
+
+    def get_one(key: str) -> float:
+        started = time.perf_counter()
+        response = client.get_object(Bucket=BUCKET, Key=key)
+        response["Body"].read()
+        return (time.perf_counter() - started) * 1000
+
+
+    def percentile(values: list[float], q: float) -> float:
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        return ordered[int(round((len(ordered) - 1) * q))]
+
+
+    def stats(values: list[float], seconds: float) -> dict:
+        return {
+            "count": len(values),
+            "ops": round(len(values) / seconds, 2) if seconds > 0 else 0,
+            "p50_ms": round(percentile(values, 0.50), 2),
+            "p95_ms": round(percentile(values, 0.95), 2),
+            "p99_ms": round(percentile(values, 0.99), 2),
+            "max_ms": round(max(values), 2) if values else 0,
+        }
+
+
+    def main() -> None:
+        keys = [make_key(i) for i in range(OBJECTS)]
+        report = {
+            "mode": MODE,
+            "objects": OBJECTS,
+            "object_bytes": OBJECT_BYTES,
+            "compression": COMPRESSION,
+            "concurrency": CONCURRENCY,
+            "prefix": PREFIX,
+        }
+        errors = 0
+
+        with ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
+            if MODE in ("put", "mixed", "get"):
+                started = time.perf_counter()
+                try:
+                    put_latencies = list(pool.map(put_one, keys))
+                except Exception as exc:
+                    print(f"put failed: {exc}", file=sys.stderr)
+                    errors += 1
+                    put_latencies = []
+                put_seconds = time.perf_counter() - started
+                report["put"] = stats(put_latencies, put_seconds)
+                if put_latencies:
+                    body_bytes = len(_PAYLOAD) * len(put_latencies)
+                    report["put"]["payload_mib_s"] = round(
+                        body_bytes / (1024 * 1024) / put_seconds, 2
+                    )
+
+                if MODE in ("mixed", "get"):
+                    started = time.perf_counter()
+                    try:
+                        get_latencies = list(pool.map(get_one, keys))
+                    except Exception as exc:
+                        print(f"get failed: {exc}", file=sys.stderr)
+                        errors += 1
+                        get_latencies = []
+                    get_seconds = time.perf_counter() - started
+                    report["get"] = stats(get_latencies, get_seconds)
+
+        if CLEANUP and keys:
+            try:
+                for start in range(0, len(keys), 1000):
+                    batch = [{"Key": key} for key in keys[start:start + 1000]]
+                    client.delete_objects(
+                        Bucket=BUCKET,
+                        Delete={"Objects": batch, "Quiet": True},
+                    )
+                report["cleanup"] = "ok"
+            except Exception as exc:
+                report["cleanup"] = f"error: {exc}"
+
+        report["errors"] = errors
+        payload = json.dumps(report, ensure_ascii=False)
+        with open(REPORT_PATH, "w", encoding="utf-8") as handle:
+            handle.write(payload + "\n")
+        print("REPORT_JSON: " + payload, flush=True)
+        if errors:
+            sys.exit(1)
+
+
+    if __name__ == "__main__":
+        main()

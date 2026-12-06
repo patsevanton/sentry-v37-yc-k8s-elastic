@@ -1,0 +1,71 @@
+# Автоскейлинг пула `ingest` воркеров задач по размеру бэклога.
+#
+# Конвейер событий в чарте 37:
+#
+#   relay → Kafka (ingest-events) → sentry-ingest-consumer-events →
+#   Kafka (taskworker-ingest) → sentry-taskbroker-ingest →
+#   sentry-taskworker-ingest → nodestore, ClickHouse
+#
+# `sentry-taskbroker-ingest` читает топик `taskworker-ingest` (consumer group
+# `taskworker-ingest`) и раздаёт задачи воркерам по gRPC, поэтому сам воркер
+# Kafka не читает. Лаг группы `ingest-consumer` про этот участок ничего не
+# говорит — на прогонах он разошёлся в ноль, пока очередь росла здесь.
+#
+# Скейлим по лагу топика `taskworker-ingest`: это прямой размер бэклога.
+# CPU пода — запаздывающий сигнал, под успевает нагреться, когда очередь уже
+# выросла, поэтому HPA чарта для этого пула выключен
+# (`taskWorker.workers[ingest].autoscaling.enabled: false` в
+# values_sentry.yaml.tpl), иначе два контроллера перетягивали бы replicas.
+#
+# Замер на стенде: под на 2 CPU обрабатывал ~20 событий/с (четыре пода давали
+# ~85 событий/с), и поток событий в 693 события/с упирался в этот пул. На профиле
+# 1500 событий/с узел 16 vCPU / 64 GiB и лимит 3 CPU на под: 30 подов — это
+# ~90 vCPU по лимитам при 3–3–1 узлах (104 vCPU), то есть запас есть, но
+# первым делом проверьте троттлинг `sentry-taskbroker-ingest` (см. README
+# §11): диспетчер один (SQLite), и воркеры его не обгонят.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: taskworker-ingest
+  namespace: sentry
+spec:
+  scaleTargetRef:
+    name: sentry-taskworker-ingest
+  minReplicaCount: 1
+  maxReplicaCount: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # Ребаланса группы здесь нет: Kafka читает taskbroker, а воркеры
+        # подключаются к нему по gRPC, поэтому поднимать пул можно сразу
+        # целиком — в отличие от ingest-consumer, где ступенчатый scale-up
+        # ловил таймаут коммита офсетов на каждой ревизии группы.
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          selectPolicy: Max
+          policies:
+            - type: Pods
+              value: 30
+              periodSeconds: 60
+        scaleDown:
+          # Задачи в бэклоге уже приняты, но ещё не записаны: гасим пул
+          # медленно, чтобы не гонять image туда-сюда на пульсирующей нагрузке.
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        query: >-
+          sum(kafka_consumergroup_lag{
+            consumergroup="taskworker-ingest",
+            topic="taskworker-ingest"
+          })
+        # Порог — размер бэклога на под: лаг 60 тыс. даёт 12 подов, лаг 6 тыс.
+        # — один. Метрику отдаёт kafka-exporter Strimzi, скрейпит VMAgent,
+        # KEDA читает из VMSingle (README §6.1).
+        threshold: "5000"
+        activationThreshold: "500"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "80"

@@ -8,4 +8,4 @@ resource "yandex_vpc_address" "addr" {
 }
 
 # Публичный DNS не требуется: используются sslip.io-имена вида <сервис>.<LB_IP>.sslip.io
-# (sentry, grafana, vmsingle), которые резолвятся в IP балансировщика ingress-nginx.
+# (sentry, grafana, vmsingle), которые резолвятся в IP балансировщика Traefik.

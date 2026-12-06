@@ -1,4 +1,4 @@
-# Strimzi Kafka (KRaft) для Sentry вместо Yandex Managed Kafka.
+# Strimzi Kafka (KRaft) для Sentry.
 #
 # Схема отказоустойчивости взята из стенда
 # https://github.com/patsevanton/strimzi-kafka-chaos-testing:
@@ -43,11 +43,13 @@ spec:
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 200m
-      memory: 512Mi
-    limits:
       cpu: "1"
-      memory: 1536Mi
+      memory: 2Gi
+    limits:
+      # Контроллеры держат метаданные групп: на 48 членах группы и частых
+      # ребалансах одного CPU мало, координатор переставал успевать.
+      cpu: "2"
+      memory: 4Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
@@ -77,16 +79,31 @@ spec:
     volumes:
       - id: 0
         type: persistent-claim
-        size: 20Gi
+        # 100 GiB: на прогоне 800 событий/с брокер заполнял диск за час, после
+        # чего падал в CrashLoopBackOff с `No space left on device` в
+        # FileQuorumStateStore, а продюсеры — с `Timed out ProduceRequest`.
+        # Ёмкость считайте так: топик с 48 партициями и retention.bytes=512Mi
+        # занимает до 8 GiB на брокере (16 партиций на брокер). Сейчас столько
+        # партиций только у `ingest-events`, у `events` — 24, у остальных
+        # топиков — 6 (см. templatefile.tf).
+        size: 100Gi
         class: yc-network-ssd
         kraftMetadata: shared
   resources:
     requests:
-      cpu: 500m
-      memory: 1Gi
-    limits:
+      # Брокеры разложены по зонам 1/1/1, и на узле каждой зоны живут ещё
+      # реплика ClickHouse, Keeper и контроллер. Requests прижаты к 2 CPU,
+      # чтобы эти поды гарантированно планировались на узел 16 vCPU, а запас
+      # на нагрузку даёт limit 8 CPU.
       cpu: "2"
-      memory: 4Gi
+      memory: 8Gi
+    limits:
+      # Брокер с RF=3 и acks=all пишет каждое событие трижды, поэтому CPU
+      # уходит на репликацию. На прогоне 800 событий/с RSS брокера доходил до
+      # 7.6 GiB при лимите 8 GiB, а продюсеры ловили `Timed out ProduceRequest
+      # in flight`: у брокера не оставалось запаса под page cache и GC.
+      cpu: "8"
+      memory: 20Gi
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
@@ -116,8 +133,8 @@ spec:
       auto.create.topics.enable: true
       # Kafka — транзитный буфер перед ClickHouse, поэтому данные не нужно
       # хранить неделю (дефолт Kafka): на стенде 10 демо-клиентов шлют
-      # события круглосуточно, и тома брокеров (20 GiB) переполнялись за
-      # ~17 часов. Ограничиваем и время, и объём на партицию.
+      # события круглосуточно, и при дефолтном retention тома брокеров
+      # переполнялись бы за ~17 часов. Ограничиваем и время, и объём на партицию.
       log.retention.hours: 24
       log.retention.bytes: 536870912
       log.segment.bytes: 134217728
@@ -126,8 +143,23 @@ spec:
       # поэтому replica.fetch.max.bytes должен быть не меньше.
       replica.fetch.max.bytes: 67108864
       message.max.bytes: 52000000
-      num.network.threads: 6
-      num.io.threads: 8
+      # Прогон 1200 событий/с упёрся не в CPU брокеров (idle request handler
+      # 96 %), а в сетевые threads: сотни консьюмеров и продюсеров рвут и
+      # переоткрывают соединения, каждое соединение проходит дорогой
+      # SCRAM-SHA-512 handshake, и в логах брокера видно
+      # `Unexpected Kafka request of type METADATA during SASL handshake` и
+      # `Timed out ProduceRequest in flight (after 1000ms)`. 6 сетевых и 8 io
+      # threads на такое число клиентов мало.
+      num.network.threads: 12
+      num.io.threads: 16
+      # Репликация: по умолчанию один fetcher-thread на брокер не успевал
+      # вычитывать партиции трёх основных топиков (48 у `ingest-events`,
+      # 24 у `events`, 12 у `transactions`), ISR схлопывался до одного
+      # брокера, и продюсеры получали NOT_ENOUGH_REPLICAS.
+      num.replica.fetchers: 4
+      # Очередь запросов по умолчанию 500: при шторме переподключений она
+      # переполняется и запросы отбрасываются.
+      queued.max.requests: 1000
       socket.send.buffer.bytes: 1048576
       socket.receive.buffer.bytes: 1048576
     metricsConfig:

@@ -1,4 +1,12 @@
 grafana:
+  # Без PVC Grafana держит dashboards и настройки в emptyDir: при переезде
+  # пода (например, при отказе зоны) импортированные дашборды пропадают.
+  persistence:
+    enabled: true
+    storageClassName: yc-network-ssd
+    size: 1Gi
+    accessModes:
+      - ReadWriteOnce
   resources:
     requests:
       cpu: 50m
@@ -7,10 +15,8 @@ grafana:
       cpu: 200m
       memory: 512Mi
   ingress:
-    ingressClassName: nginx
+    ingressClassName: traefik
     enabled: true
-    annotations:
-      nginx.ingress.kubernetes.io/ssl-redirect: "false"
     hosts:
       - grafana.${ingress_public_ip}.sslip.io
 
@@ -44,9 +50,7 @@ victoria-metrics-operator:
 vmsingle:
   ingress:
     enabled: true
-    ingressClassName: nginx
+    ingressClassName: traefik
     path: /
-    annotations:
-      nginx.ingress.kubernetes.io/ssl-redirect: "false"
     hosts:
       - vmsingle.${ingress_public_ip}.sslip.io

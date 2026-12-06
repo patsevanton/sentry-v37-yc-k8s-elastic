@@ -10,10 +10,10 @@
 |-----------|-----------|-----------------|-----------|
 | Sentry App | Helm chart `sentry/sentry` v37.0.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
+| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
-| Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
-| Object Storage (S3) | Yandex Object Storage | Terraform (*.tf) | — (внешний) |
+| Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
 | Monitoring | VictoriaMetrics K8s Stack v0.99.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
 | Ingress / DNS | Terraform managed | `ip-dns.tf`, Terraform outputs | — |
@@ -25,10 +25,11 @@
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
 - **Application**: Sentry v37.0.0 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
+- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
-- **Nodestore**: Sentry default (Bigtable/Redis)
-- **Object Storage**: S3 (Yandex Object Storage) для артефактов
+- **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)
+- **Object Storage**: S3 (Yandex Object Storage): filestore для артефактов и nodestore для сырых событий
 - **Autoscaling**: KEDA (по Kafka lag)
 - **Monitoring**: VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana)
 - **DNS/IP**: Terraform managed (`ip-dns.tf`)
@@ -43,14 +44,18 @@
 | `vmks-values.yaml.tftpl` | Шаблон Helm values для VictoriaMetrics K8s Stack (генерируется через Terraform) | При изменении мониторинга |
 | `vmks-values.yaml` | Сгенерированный Helm values для VictoriaMetrics | **НЕ редактировать вручную** — только через Terraform |
 | `ip-dns.tf` | DNS-записи и IP ingress | При изменении сетевой доступности |
+| `redis-managed.tf` | Yandex Managed Valkey: кластер, пароль, Secret `managed-redis-credentials` | При изменении Redis, пресета или топологии |
 | `*.tf` (остальные) | Terraform-ресурсы (VPC, K8S, MDB, S3) | При изменении инфраструктуры |
 | `k8s/` | Kubernetes-манифесты (мониторинг, DNS, exporters) | При изменении объектов вне Helm |
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
 | `k8s/strimzi/` | Kafka: `KafkaNodePool`/`Kafka`/`KafkaUser`, PDB, JMX-метрики, VMPodScrape | При изменении конфигурации Kafka |
+| `k8s/keda-*.yaml` | ScaledObject'ы: ingest-consumer, snuba-консьюмеры, пул `sentry-taskworker-ingest` | При изменении порогов лага или границ реплик |
 | `dashboard/` | Дашборды Grafana (`sentry-issues-events-overview.json`) | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
 | `scripts/test-zone-failure.sh` | Тест отказа зоны: остановка узла, замеры восстановления, отчёт в `artifacts/zone-failure-*` | При изменении проверок отказоустойчивости или состава зон |
+| `scripts/test-nodestore-perf.sh` | Нагрузочный тест S3 nodestore (прямой S3 + события через Sentry), отчёт в `artifacts/nodestore-perf-*` | При изменении проверок производительности nodestore |
+| `k8s/nodestore-perf/` | ConfigMap со скриптами и Job'ы нагрузочного теста | При изменении сценария нагрузки |
 
 ## Key Commands
 
@@ -66,8 +71,10 @@
 - `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
 - `kubectl apply -f k8s/strimzi/vmscrape-kafka.yaml` — применить VMPodScrape для метрик Kafka
 - `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
+- `kubectl apply -f k8s/keda-snuba-consumers.yaml` — автоскейлинг snuba-консьюмеров по лагу
+- `kubectl apply -f k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу топика `taskworker-ingest` (у пула `ingest` HPA чарта выключен в `values_sentry.yaml.tpl`)
 - `helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
-- `helm upgrade --install vmks vm/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
+- `helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
 - `kubectl -n sentry get jobs` — проверка Job'ов Sentry
@@ -78,6 +85,8 @@
 - `./scripts/deploy-demo.sh` — установка демо-клиентов (проекты и DSN в Sentry, Deployment/Service в `demo-python` и `demo-nodejs`)
 - `./scripts/test-zone-failure.sh --zone ru-central1-a` — тест отказа зоны: остановка узла зоны и замер восстановления (только на одноразовом стенде)
 - `kubectl get nodes -L topology.kubernetes.io/zone` — проверка раскладки узлов по зонам
+- `kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.py}' | grep -A5 SENTRY_NODESTORE` — проверка, что nodestore работает на S3
+- `./scripts/test-nodestore-perf.sh --rps 20 --duration 300 --yes` — нагрузочный тест nodestore (только на одноразовом стенде)
 
 
 ## CRITICAL RULES — ОБЯЗАТЕЛЬНО
@@ -136,8 +145,9 @@
 8. `helm upgrade --install sentry` (с values из Terraform)
 9. Мониторинг (Prometheus exporter, VMServiceScrape, VMPodScrape для Kafka)
 10. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
-11. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
-12. Демо-клиенты (`./scripts/deploy-demo.sh`)
+11. `k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу
+12. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
+13. Демо-клиенты (`./scripts/deploy-demo.sh`)
 
 ## Зоны доступности стенда
 
@@ -145,15 +155,18 @@
   (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
   в `ru-central1-f` не хватает свободных ресурсов.
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
-  `topologySpreadConstraints` (`DoNotSchedule`), см. §11 README и
+  `topologySpreadConstraints` (`DoNotSchedule`), см. §10 README и
   `scripts/test-zone-failure.sh`.
-- Узлы в A, D и E — 4 vCPU, 20 GiB RAM, диск `network-ssd` 65 GiB;
+- Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
+  1–3 узла в каждой зоне, старт 2 в A/D и 1 в E (квоты A/D — 96 vCPU и 256 GiB,
+  E — 48 vCPU и 192 GiB). Узлы preemptible;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
-- Managed PostgreSQL размещён в A и D (два хоста). Kafka живёт в кластере
+- Managed PostgreSQL и Valkey размещены в A, D и E (по три хоста: мастер и две
+  реплики). Kafka живёт в кластере
   (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено
   (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию):
   демо-клиенты шлют события круглосуточно, и с дефолтными 7 днями тома
-  брокеров на 20 GiB переполнялись за ~17 часов.
+  брокеров переполняются; сейчас диск брокера — 100 GiB.
 
 ## References / Полезные ссылки
 

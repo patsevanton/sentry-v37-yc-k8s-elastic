@@ -3,11 +3,10 @@
 Файлы:
 
 - `sentry-issues-events-overview.json` — переносимый шаблон Grafana-дэшборда для метрик Sentry.
-- Дашборд Managed Kafka (`yc-managed-kafka-overview.json`) удалён: Kafka теперь Strimzi, метрики снимаются JMX Prometheus Exporter и Kafka Exporter (§7.1 README).
 
 ## Почему шаблон переносимый
 
-- Использует вход Grafana `${DS_PROMETHEUS}` вместо фиксированного UID datasource.
+- Использует вход Grafana `${DS_PROMETHEUS}` и не зависит от фиксированного UID datasource.
 - Содержит `id: null` и `uid: null`, чтобы избежать конфликтов между системами.
 - Переменные `project`, `environment`, `release` по умолчанию выставлены в `All` с `allValue: ".*"`, поэтому панели не пустые при первом открытии.
 

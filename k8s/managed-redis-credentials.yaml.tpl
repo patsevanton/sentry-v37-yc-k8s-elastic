@@ -5,4 +5,4 @@ metadata:
   namespace: sentry
 type: Opaque
 stringData:
-  password: "${password}"
+  redis-password: "${password}"
