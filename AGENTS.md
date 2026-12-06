@@ -31,7 +31,7 @@
 - **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)
 - **Object Storage**: S3 (Yandex Object Storage): filestore для артефактов и nodestore для сырых событий
 - **Autoscaling**: KEDA (по Kafka lag)
-- **Monitoring**: VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana)
+- **Monitoring**: VictoriaMetrics K8s Stack (VMCluster: vmstorage/vmselect/vminsert, VMAgent, Grafana)
 - **DNS/IP**: Terraform managed (`ip-dns.tf`)
 
 ## Key Files / Ключевые файлы
@@ -74,6 +74,7 @@
 - `kubectl apply -f k8s/keda-snuba-consumers.yaml` — автоскейлинг snuba-консьюмеров по лагу
 - `kubectl apply -f k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу топика `taskworker-ingest` (у пула `ingest` HPA чарта выключен в `values_sentry.yaml.tpl`)
 - `helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
+- `kubectl apply -f k8s/priority-class.yaml` — PriorityClass `vmks-critical` (до helm-релиза VictoriaMetrics)
 - `helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
@@ -84,6 +85,7 @@
 - `kubectl -n clickhouse get pods` — проверка подов ClickHouse
 - `./scripts/deploy-demo.sh` — установка демо-клиентов (проекты и DSN в Sentry, Deployment/Service в `demo-python` и `demo-nodejs`)
 - `./scripts/test-zone-failure.sh --zone ru-central1-a` — тест отказа зоны: остановка узла зоны и замер восстановления (только на одноразовом стенде)
+- `./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes` — то же через `iptables DROP` на всех узлах зоны (DaemonSet `k8s/chaos/zone-isolate-daemonset.yaml`, изоляция снимается таймером)
 - `kubectl get nodes -L topology.kubernetes.io/zone` — проверка раскладки узлов по зонам
 - `kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.py}' | grep -A5 SENTRY_NODESTORE` — проверка, что nodestore работает на S3
 - `./scripts/test-nodestore-perf.sh --rps 20 --duration 300 --yes` — нагрузочный тест nodestore (только на одноразовом стенде)
@@ -138,16 +140,17 @@
 1. Terraform apply (VPC, K8S, PostgreSQL, S3, DNS)
 2. ClickHouse Operator + ClickHouse Keeper + ClickHouseInstallation CRD
 3. Prometheus Operator CRD
-4. VictoriaMetrics K8s Stack
-5. KEDA
-6. Оператор Strimzi + Kafka (`k8s/strimzi/`), Secret `kafka-credentials` в namespace `sentry`
-7. Helm-репозиторий Sentry + namespace
-8. `helm upgrade --install sentry` (с values из Terraform)
-9. Мониторинг (Prometheus exporter, VMServiceScrape, VMPodScrape для Kafka)
-10. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
-11. `k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу
-12. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
-13. Демо-клиенты (`./scripts/deploy-demo.sh`)
+4. `k8s/priority-class.yaml` (PriorityClass `vmks-critical`) — до helm-релиза VictoriaMetrics
+5. VictoriaMetrics K8s Stack (VMCluster)
+6. KEDA
+7. Оператор Strimzi + Kafka (`k8s/strimzi/`), Secret `kafka-credentials` в namespace `sentry`
+8. Helm-репозиторий Sentry + namespace
+9. `helm upgrade --install sentry` (с values из Terraform)
+10. Мониторинг (Prometheus exporter, VMServiceScrape, VMPodScrape для Kafka)
+11. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
+12. `k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу
+13. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
+14. Демо-клиенты (`./scripts/deploy-demo.sh`)
 
 ## Зоны доступности стенда
 

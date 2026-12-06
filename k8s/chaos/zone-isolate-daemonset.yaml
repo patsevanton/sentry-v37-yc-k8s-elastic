@@ -1,0 +1,85 @@
+# Сетевая изоляция зоны: рантайм для scripts/test-zone-failure.sh --method drop.
+#
+# На узлах, помеченных chaos.patsevanton/zone-isolate=true, под с hostNetwork
+# ставит в iptables хоста DROP на INPUT, OUTPUT и FORWARD. Пакеты пропадают
+# молча — так выглядит потеря зоны, а не штатное выключение ВМ: клиент висит
+# до сетевого таймаута, kubelet теряет apiserver и узел уходит в NotReady.
+#
+# Правила снимаются сами через DROP_TIMEOUT секунд. Досрочно снять нельзя:
+# пока DROP стоит, exec и logs до узла не доходят. Если контейнер убьют
+# раньше таймера, правила останутся до перезагрузки ВМ.
+#
+# Namespace `chaos` создаёт скрипт. Image с iptables внутри — netshoot:
+# alpine пришлось бы доукомплектовывать `apk add iptables` на каждом узле.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: zone-isolate
+  namespace: chaos
+  labels:
+    app.kubernetes.io/name: zone-isolate
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zone-isolate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zone-isolate
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # system-node-critical: под не должен вытесняться, пока держит изоляцию.
+      priorityClassName: system-node-critical
+      nodeSelector:
+        chaos.patsevanton/zone-isolate: "true"
+      tolerations:
+        # Без tolerationSeconds: после DROP узел уходит в NotReady, и под
+        # обязан дожить до своего таймера, иначе правила никто не снимет.
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+        - operator: Exists
+      containers:
+        - name: isolate
+          image: docker.io/nicolaka/netshoot:v0.13
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              timeout="${DROP_TIMEOUT:-600}"
+              chain_rule="-m comment --comment zone-isolate -j DROP"
+              echo "isolate: applying DROP on $(hostname) for ${timeout}s"
+              for chain in INPUT OUTPUT FORWARD; do
+                # shellcheck disable=SC2086
+                iptables -C "${chain}" ${chain_rule} 2>/dev/null ||
+                  iptables -I "${chain}" 1 ${chain_rule}
+              done
+              sleep "${timeout}"
+              echo "isolate: removing DROP on $(hostname)"
+              for chain in INPUT OUTPUT FORWARD; do
+                # shellcheck disable=SC2086
+                while iptables -C "${chain}" ${chain_rule} 2>/dev/null; do
+                  iptables -D "${chain}" ${chain_rule}
+                done
+              done
+              echo "isolate: restored"
+              sleep infinity
+          env:
+            - name: DROP_TIMEOUT
+              value: "600"
+          securityContext:
+            capabilities:
+              add:
+                - NET_ADMIN
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi

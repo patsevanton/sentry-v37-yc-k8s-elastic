@@ -1,4 +1,11 @@
+# Helm values для VictoriaMetrics K8s Stack.
+#
+# Топология повторяет стенд patsevanton/performance-test-alerts-victoriametrics:
+# VMCluster вместо VMSingle, чтобы отказ зоны не уносил хранилище метрик
+# целиком. Все компоненты получают priorityClassName vmks-critical
+# (k8s/priority-class.yaml) и не вытесняются нагрузкой Sentry.
 grafana:
+  priorityClassName: vmks-critical
   # Без PVC Grafana держит dashboards и настройки в emptyDir: при переезде
   # пода (например, при отказе зоны) импортированные дашборды пропадают.
   persistence:
@@ -20,7 +27,172 @@ grafana:
     hosts:
       - grafana.${ingress_public_ip}.sslip.io
 
+vmsingle:
+  enabled: false
+
+vmcluster:
+  enabled: true
+  spec:
+    # replicationFactor — число копий каждой точки при записи. При трёх
+    # vmstorage потеря одной зоны оставляет две копии: данные читаются и
+    # запись продолжается.
+    replicationFactor: 3
+    vmstorage:
+      # Иначе оператор подмешивает свои ресурсы по умолчанию поверх values.
+      useDefaultResources: false
+      priorityClassName: vmks-critical
+      replicaCount: 3
+      # minAvailable: 2 не даёт потерять кворум при drain.
+      podDisruptionBudget:
+        minAvailable: 2
+      # ScheduleAnyway, а не DoNotSchedule: зона E стартует с одного узла, и
+      # жёсткое требование оставило бы vmstorage в Pending.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmstorage
+      storage:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: yc-network-ssd
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 10Gi
+      extraArgs:
+        # Две реплики vmagent пишут одни и те же ряды: без дедупликации
+        # графики двоятся. 20s совпадает с vmagent.spec.scrapeInterval —
+        # при изменении интервала скрейпинга правьте оба места.
+        dedup.minScrapeInterval: 20s
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 2Gi
+
+    vmselect:
+      useDefaultResources: false
+      priorityClassName: vmks-critical
+      # Одна реплика на зону: запрос расходится по всем vmstorage, поэтому
+      # потеря зоны не рвёт Grafana и KEDA.
+      replicaCount: 3
+      podDisruptionBudget:
+        minAvailable: 2
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      storage:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: yc-network-ssd
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 1Gi
+      extraArgs:
+        # Согласовано с vmstorage: иначе дедупликация работает только на
+        # одном слое и на графиках остаются дубли.
+        dedup.minScrapeInterval: 20s
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 1Gi
+
+    vminsert:
+      priorityClassName: vmks-critical
+      replicaCount: 2
+      podDisruptionBudget:
+        minAvailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vminsert
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 250m
+          memory: 512Mi
+
+  ingress:
+    select:
+      enabled: true
+      ingressClassName: traefik
+      hosts:
+        - vmselect.${ingress_public_ip}.sslip.io
+
+# Две реплики vmagent скрейпят одни и те же цели (HA, не шардирование);
+# дубли снимает dedup.minScrapeInterval выше.
+vmagent:
+  spec:
+    priorityClassName: vmks-critical
+    replicaCount: 2
+    scrapeInterval: 20s
+    podDisruptionBudget:
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+vmalert:
+  spec:
+    priorityClassName: vmks-critical
+    replicaCount: 2
+    podDisruptionBudget:
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+alertmanager:
+  spec:
+    priorityClassName: vmks-critical
+    replicaCount: 2
+    podDisruptionBudget:
+      minAvailable: 1
+    # Persistence для кластерного состояния (silences, notification log).
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: yc-network-ssd
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+
 kube-state-metrics:
+  priorityClassName: vmks-critical
   resources:
     requests:
       cpu: 10m
@@ -30,6 +202,7 @@ kube-state-metrics:
       memory: 128Mi
 
 prometheus-node-exporter:
+  priorityClassName: vmks-critical
   resources:
     requests:
       cpu: 10m
@@ -39,6 +212,13 @@ prometheus-node-exporter:
       memory: 128Mi
 
 victoria-metrics-operator:
+  priorityClassName: vmks-critical
+  # Leader election уже включён в шаблоне чарта: активен один под, второй
+  # ждёт и берёт управление при сбое.
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   resources:
     requests:
       cpu: 50m
@@ -46,11 +226,3 @@ victoria-metrics-operator:
     limits:
       cpu: 200m
       memory: 256Mi
-
-vmsingle:
-  ingress:
-    enabled: true
-    ingressClassName: traefik
-    path: /
-    hosts:
-      - vmsingle.${ingress_public_ip}.sslip.io

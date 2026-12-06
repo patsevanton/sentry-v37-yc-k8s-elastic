@@ -9,7 +9,7 @@
 # Группы взяты из аргументов чарта 37.0.0 (`--consumer-group` в
 # templates/snuba/deployment-snuba-consumer.yaml и
 # deployment-snuba-transactions-consumer.yaml). Метрику отдаёт kafka-exporter
-# Strimzi, её скрейпит VMAgent, KEDA читает из VMSingle.
+# Strimzi, её скрейпит VMAgent, KEDA читает из vmselect (VMCluster).
 #
 # Реплики в values_sentry.yaml.tpl (`snuba.consumer.replicas`,
 # `snuba.transactionsConsumer.replicas`) — только стартовое значение:
@@ -38,7 +38,9 @@ spec:
   triggers:
     - type: prometheus
       metadata:
-        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        # vmselect в кластерном режиме отдаёт Prometheus API только под
+        # префиксом /select/<tenant>/prometheus.
+        serverAddress: http://vmselect-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8481/select/0/prometheus
         query: >-
           sum(kafka_consumergroup_lag{
             consumergroup="snuba-consumers"
@@ -70,7 +72,9 @@ spec:
   triggers:
     - type: prometheus
       metadata:
-        serverAddress: http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428
+        # vmselect в кластерном режиме отдаёт Prometheus API только под
+        # префиксом /select/<tenant>/prometheus.
+        serverAddress: http://vmselect-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8481/select/0/prometheus
         query: >-
           sum(kafka_consumergroup_lag{
             consumergroup="transactions_group"

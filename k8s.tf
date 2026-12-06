@@ -287,7 +287,7 @@ output "grafana_url" {
   value       = "http://grafana.${local.ingress_public_ip}.sslip.io"
 }
 
-output "vmsingle_url" {
-  description = "URL VMSingle (сформирован через sslip.io из публичного IP балансировщика Traefik)"
-  value       = "http://vmsingle.${local.ingress_public_ip}.sslip.io"
+output "vmselect_url" {
+  description = "URL vmselect (VMCluster, сформирован через sslip.io из публичного IP балансировщика Traefik). Prometheus API доступен под /select/0/prometheus"
+  value       = "http://vmselect.${local.ingress_public_ip}.sslip.io"
 }

@@ -1,28 +1,38 @@
 #!/usr/bin/env bash
-# Тест отказа зоны: останавливает узел одной зоны и проверяет, что стенд
-# Sentry переживает потерю. Сценарий разрушительный — только для стенда.
+# Тест отказа зоны: выводит из строя одну зону и проверяет, что стенд Sentry
+# переживает потерю. Сценарий разрушительный — только для стенда.
+#
+# Два способа отказа (`--method`):
+#   stop (по умолчанию) — остановка ВМ узла (`yc compute instance stop`).
+#     Гость гасится штатно, сокеты закрываются FIN/RST: проверяется «узел
+#     пропал», managed node group пересоздаёт ВМ.
+#   drop — iptables DROP на всех узлах зоны через DaemonSet
+#     (k8s/chaos/zone-isolate-daemonset.yaml). Пакеты пропадают молча: клиент
+#     висит до таймаута, kubelet теряет apiserver, узел уходит в NotReady.
+#     Правила снимаются сами через `--drop-timeout`, поэтому восстановление
+#     идёт по таймеру, а не по возврату ВМ.
 #
 # Что делает:
 #   1. снимает раскладку подов по зонам и состояние компонентов до отказа;
-#   2. останавливает ВМ узла выбранной зоны (`yc compute instance stop`);
-#   3. уводит мастер PostgreSQL и Valkey из отключаемой зоны: хост managed-БД
-#      живёт на отдельной ВМ, и остановка узла его не задевает;
+#   2. выводит зону из строя выбранным способом;
+#   3. уводит мастер PostgreSQL и Valkey из отключаемой зоны (только stop:
+#      iptables на узлах кластера хосты managed-БД не задевает);
 #   4. ждёт `NotReady`, замеряет недоступность Sentry по HTTP, число живых
 #      реплик ClickHouse, кворум Keeper и готовых брокеров Kafka;
-#   5. ждёт, пока managed node group пересоздаст узел и поды вернутся;
+#   5. ждёт восстановления (stop — узел возвращает managed node group;
+#      drop — таймер снимает DROP, дальше узел возвращается сам);
 #   6. пишет report.md и report.json в artifacts/zone-failure-<время>/.
 #
-# Остановка узла — не drain: поды не вытесняются, а теряют узел. Именно это и
-# проверяется. Возврат узла делает managed node group (auto repair), поэтому
-# отдельный `yc compute instance start` обычно не нужен.
+# Ни один режим не делает drain: поды не вытесняются, а теряют узел.
 #
-# Требования: kubectl с контекстом стенда, yc, jq, curl, terraform (для URL
-# Sentry). Стенд должен быть одноразовым: остановка узла роняет часть подов.
+# Требования: kubectl с контекстом стенда, yc (только для stop), jq, curl,
+# terraform (для URL Sentry). Стенд должен быть одноразовым.
 #
 # Использование:
 #   ./scripts/test-zone-failure.sh --zone ru-central1-a
 #   ./scripts/test-zone-failure.sh --zone ru-central1-e --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes
 #
 # Переменные:
 #   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
@@ -36,6 +46,8 @@ cd "$(dirname "$0")/.."
 
 ZONE=""
 NODE=""
+METHOD="${ZONE_METHOD:-stop}"
+DROP_TIMEOUT="${ZONE_DROP_TIMEOUT:-600}"
 WAIT_TIMEOUT="${ZONE_WAIT_TIMEOUT:-1800}"
 POLL_INTERVAL="${ZONE_POLL_INTERVAL:-10}"
 ASSUME_YES=false
@@ -54,6 +66,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --zone) ZONE="${2:-}"; shift 2 ;;
     --node) NODE="${2:-}"; shift 2 ;;
+    --method) METHOD="${2:-}"; shift 2 ;;
+    --drop-timeout) DROP_TIMEOUT="${2:-}"; shift 2 ;;
     --wait-timeout) WAIT_TIMEOUT="${2:-}"; shift 2 ;;
     --poll-interval) POLL_INTERVAL="${2:-}"; shift 2 ;;
     --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
@@ -78,9 +92,16 @@ need() {
 }
 
 need kubectl
-need yc
 need jq
 need curl
+
+if [[ "${METHOD}" != "stop" && "${METHOD}" != "drop" ]]; then
+  die "неизвестный --method ${METHOD}: допустимы stop и drop"
+fi
+# yc нужен только для stop: в режиме drop зона изолируется правилами iptables.
+if [[ "${METHOD}" == "stop" ]]; then
+  need yc
+fi
 
 kubectl cluster-info >/dev/null 2>&1 || die "kubectl не видит кластер (проверьте KUBECONFIG и доступность мастера)"
 
@@ -114,7 +135,7 @@ if [[ ${#zone_nodes[@]} -eq 0 ]]; then
   die "в зоне ${ZONE} нет узлов"
 fi
 if [[ -z "${NODE}" ]]; then
-  if [[ ${#zone_nodes[@]} -gt 1 ]]; then
+  if [[ "${METHOD}" == "stop" && ${#zone_nodes[@]} -gt 1 ]]; then
     die "в зоне ${ZONE} несколько узлов (${zone_nodes[*]}): укажите --node"
   fi
   NODE="${zone_nodes[0]}"
@@ -128,10 +149,15 @@ else
   fi
 fi
 
-provider_id="$(kubectl get node "${NODE}" -o jsonpath='{.spec.providerID}' || true)"
-instance_id="${provider_id#yandex://}"
-if [[ -z "${instance_id}" || "${instance_id}" == "${provider_id}" ]]; then
-  die "не удалось получить id инстанса из providerID узла ${NODE}: '${provider_id}'"
+# instance_id нужен только для stop: в режиме drop ВМ не трогается, а
+# изолируются все узлы зоны.
+instance_id=""
+if [[ "${METHOD}" == "stop" ]]; then
+  provider_id="$(kubectl get node "${NODE}" -o jsonpath='{.spec.providerID}' || true)"
+  instance_id="${provider_id#yandex://}"
+  if [[ -z "${instance_id}" || "${instance_id}" == "${provider_id}" ]]; then
+    die "не удалось получить id инстанса из providerID узла ${NODE}: '${provider_id}'"
+  fi
 fi
 
 # --- сбор состояния ---------------------------------------------------------
@@ -456,13 +482,23 @@ warn_spread kafka strimzi.io/pool-name=broker "Kafka broker"
 warn_spread kafka strimzi.io/pool-name=controller "Kafka controller"
 
 if [[ "${ASSUME_YES}" != true ]]; then
-  cat >&2 <<EOF
+  if [[ "${METHOD}" == "stop" ]]; then
+    cat >&2 <<EOF
 Будет остановлен узел зоны ${ZONE}:
   node:  ${NODE}
   ВМ:    ${instance_id}
 
 Поды этой зоны потеряют узел. Возврат узла делает managed node group.
 EOF
+  else
+    cat >&2 <<EOF
+Будет изолирована зона ${ZONE} через iptables DROP на ${DROP_TIMEOUT} с:
+  узлы: ${zone_nodes[*]}
+
+Пакеты пропадут молча: kubelet потеряет apiserver, узел уйдёт в NotReady.
+Снять изоляцию досрочно нельзя — правила снимет таймер.
+EOF
+  fi
   if [[ -t 0 ]]; then
     read -r -p "Продолжить? [y/N] " answer
     [[ "${answer}" == "y" || "${answer}" == "Y" ]] || die "отменено"
@@ -499,28 +535,90 @@ pods_in_zone_before="$(pod_zone_table | awk -F'\t' -v zone="${ZONE}" '$4 == zone
 
 nodes_in_zone_before="$(zone_ready_nodes)"
 
-# Поды, которые стоят именно на останавливаемом узле: по ним проверяем
+# Поды, которые стоят именно на отключаемых узлах: по ним проверяем
 # восстановление. Считать поды всей зоны нельзя — часть из них после отказа
 # переезжает в другую зону, и порог «как было» в зоне уже не достигается.
+# В режиме stop это один узел, в режиме drop — все узлы зоны.
+if [[ "${METHOD}" == "stop" ]]; then
+  pods_source_nodes=("${NODE}")
+else
+  pods_source_nodes=("${zone_nodes[@]}")
+fi
 mapfile -t pods_before_node < <(
-  kubectl get pods -A --field-selector "spec.nodeName=${NODE}" -o json |
-    jq -r '.items[]
-           | select(.metadata.namespace != "kube-system")
-           | "\(.metadata.namespace)/\(.metadata.name)"'
+  for source_node in "${pods_source_nodes[@]}"; do
+    kubectl get pods -A --field-selector "spec.nodeName=${source_node}" -o json |
+      jq -r '.items[]
+             | select(.metadata.namespace != "kube-system")
+             | "\(.metadata.namespace)/\(.metadata.name)"'
+  done | sort -u
 )
+
+# --- изоляция зоны через iptables -------------------------------------------
+
+ZONE_ISOLATE_NS="chaos"
+ZONE_ISOLATE_DS="zone-isolate"
+ZONE_ISOLATE_LABEL="chaos.patsevanton/zone-isolate"
+
+# Поднимает DaemonSet на узлах зоны. Как только контейнер стартовал, он сразу
+# ставит DROP, и узел пропадает из API, поэтому подтвердить «готовность» пода
+# на изолированном узле нельзя: считаем успехом появление подов на всех узлах.
+apply_zone_drop() {
+  local node deadline pods=0
+  kubectl get namespace "${ZONE_ISOLATE_NS}" >/dev/null 2>&1 ||
+    kubectl create namespace "${ZONE_ISOLATE_NS}" >/dev/null ||
+    die "не удалось создать namespace ${ZONE_ISOLATE_NS}"
+  kubectl apply -f k8s/chaos/zone-isolate-daemonset.yaml >/dev/null ||
+    die "не удалось применить k8s/chaos/zone-isolate-daemonset.yaml"
+  # Метка включает nodeSelector: без неё DaemonSet никуда не встанет.
+  for node in "${zone_nodes[@]}"; do
+    kubectl label node "${node}" "${ZONE_ISOLATE_LABEL}=true" --overwrite >/dev/null ||
+      die "не удалось пометить узел ${node}"
+  done
+  deadline=$(( $(date +%s) + 120 ))
+  while [[ $(date +%s) -lt ${deadline} ]]; do
+    pods="$(kubectl -n "${ZONE_ISOLATE_NS}" get pods \
+      -l app.kubernetes.io/name="${ZONE_ISOLATE_DS}" -o json 2>/dev/null |
+      jq -r '[.items[] | select(.spec.nodeName != null)] | length' 2>/dev/null || echo 0)"
+    [[ "${pods:-0}" -ge ${#zone_nodes[@]} ]] && return 0
+    sleep 2
+  done
+  [[ "${pods:-0}" -gt 0 ]] ||
+    die "DaemonSet изоляции не появился на узлах зоны ${ZONE}"
+  log "WARN: подтверждено ${pods} под(ов) изоляции из ${#zone_nodes[@]} — узел мог пропасть из API раньше"
+}
+
+cleanup_zone_drop() {
+  local node
+  for node in "${zone_nodes[@]}"; do
+    kubectl label node "${node}" "${ZONE_ISOLATE_LABEL}-" >/dev/null 2>&1 || true
+  done
+  kubectl -n "${ZONE_ISOLATE_NS}" delete ds "${ZONE_ISOLATE_DS}" --ignore-not-found >/dev/null 2>&1 || true
+}
 
 # --- отказ ------------------------------------------------------------------
 
-log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
-yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
-  die "yc compute instance stop завершился ошибкой — проверьте ВМ ${instance_id}"
+# В режиме drop зона изолируется на всё время DROP_TIMEOUT, поэтому общий
+# таймаут ожидания должен быть заведомо больше.
+if [[ "${METHOD}" == "drop" && "${WAIT_TIMEOUT}" -le "${DROP_TIMEOUT}" ]]; then
+  WAIT_TIMEOUT=$(( DROP_TIMEOUT + 600 ))
+  log "WAIT_TIMEOUT поднят до ${WAIT_TIMEOUT} с: изоляция держится ${DROP_TIMEOUT} с"
+fi
 
-log "Увожу мастер PostgreSQL и Valkey из зоны ${ZONE}"
-failover_db_masters
+t_isolated="$(elapsed)"
+if [[ "${METHOD}" == "stop" ]]; then
+  log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
+  yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
+    die "yc compute instance stop завершился ошибкой — проверьте ВМ ${instance_id}"
+
+  log "Увожу мастер PostgreSQL и Valkey из зоны ${ZONE}"
+  failover_db_masters
+else
+  log "Изолирую зону ${ZONE} через iptables DROP на ${DROP_TIMEOUT} с (узлы: ${zone_nodes[*]})"
+  apply_zone_drop
+fi
 
 t_notready=""
 t_stopped=""
-t_db_failover=""
 t_sentry_fail=""
 t_ch_degraded=""
 t_node_ready=""
@@ -530,7 +628,12 @@ t_kafka_degraded=""
 t_kafka_ok=""
 t_urfz_zero=""
 
-t_db_failover="$(elapsed)"
+# В режиме drop мастер managed-БД не трогается: iptables на узлах кластера
+# хосты managed-сервиса не задевает.
+t_db_failover=""
+if [[ "${METHOD}" == "stop" ]]; then
+  t_db_failover="$(elapsed)"
+fi
 
 deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
 while [[ $(date +%s) -lt ${deadline} ]]; do
@@ -542,7 +645,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_notready="${now}"
   fi
 
-  if [[ -z "${t_stopped}" ]]; then
+  if [[ -z "${t_stopped}" && "${METHOD}" == "stop" ]]; then
     status="$(instance_status)"
     # Пустой статус — ВМ уже удалена и пересоздаётся группой узлов.
     if [[ "${status}" == "STOPPED" || -z "${status}" ]]; then
@@ -599,7 +702,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     fi
     break
   fi
-  if [[ "${RESTORE}" != true && -n "${t_notready}" && "${now}" -ge 60 ]]; then
+  if [[ "${RESTORE}" != true && "${METHOD}" == "stop" && -n "${t_notready}" && "${now}" -ge 60 ]]; then
     log "--no-restore: замер отказа снят, ждать возврата узла не буду"
     break
   fi
@@ -608,21 +711,27 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
 done
 
 # Если группа узлов не пересоздала ВМ, возвращаем её сами: иначе стенд
-# останется без зоны до ручного вмешательства.
+# останется без зоны до ручного вмешательства. В режиме drop ВМ не трогается —
+# узел возвращается сам, когда таймер контейнера снимает правила DROP.
 restore_action="none"
 if [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
-  status="$(instance_status)"
-  if [[ "${status}" == "STOPPED" ]]; then
-    log "Узел сам не вернулся, запускаю ВМ ${instance_id}"
-    if yc compute instance start --id "${instance_id}" >/dev/null 2>&1; then
-      restore_action="started"
-    else
-      restore_action="start_failed"
-    fi
-  elif [[ -z "${status}" ]]; then
-    restore_action="recreated_by_node_group"
+  if [[ "${METHOD}" == "drop" ]]; then
+    log "Жду, пока таймер изоляции (${DROP_TIMEOUT} с) снимет DROP и узел вернётся"
+    restore_action="drop_timeout"
   else
-    restore_action="${status}"
+    status="$(instance_status)"
+    if [[ "${status}" == "STOPPED" ]]; then
+      log "Узел сам не вернулся, запускаю ВМ ${instance_id}"
+      if yc compute instance start --id "${instance_id}" >/dev/null 2>&1; then
+        restore_action="started"
+      else
+        restore_action="start_failed"
+      fi
+    elif [[ -z "${status}" ]]; then
+      restore_action="recreated_by_node_group"
+    else
+      restore_action="${status}"
+    fi
   fi
   restore_deadline=$(( $(date +%s) + 600 ))
   while [[ $(date +%s) -lt ${restore_deadline} ]]; do
@@ -632,6 +741,12 @@ if [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
     fi
     sleep "${POLL_INTERVAL}"
   done
+fi
+
+# Снимаем метки и DaemonSet сразу: в режиме drop к этому моменту таймер уже
+# вернул правила, в режиме stop они и не ставились.
+if [[ "${METHOD}" == "drop" ]]; then
+  cleanup_zone_drop
 fi
 node_names_after="$(zone_node_names)"
 
@@ -658,7 +773,10 @@ cat >"${REPORT_JSON}" <<EOF
     "started_at": "${STARTED_AT}",
     "finished_at": "${finished_at}",
     "zone": "${ZONE}",
+    "method": "${METHOD}",
+    "drop_timeout_s": ${DROP_TIMEOUT},
     "node": "${NODE}",
+    "zone_nodes": "${zone_nodes[*]}",
     "nodes_in_zone_after": "${node_names_after}",
     "instance_id": "${instance_id}",
     "wait_timeout_s": ${WAIT_TIMEOUT},
@@ -710,15 +828,18 @@ cat >"${REPORT_MD}" <<EOF
 # Тест отказа зоны ${ZONE}
 
 - Начало: ${STARTED_AT}, конец: ${finished_at}
-- Узел: \`${NODE}\`, ВМ: \`${instance_id}\`
+- Способ отказа: $([[ "${METHOD}" == "drop" ]] && echo "iptables DROP на ${DROP_TIMEOUT} с" || echo 'остановка ВМ узла')
+- Узлы зоны: ${zone_nodes[*]}
+- Узел замера: \`${NODE}\`${instance_id:+, ВМ: \`${instance_id}\`}
 - Узлы зоны после: ${node_names_after:-нет}
 - Возврат узла: ${restore_action}
 - Sentry: ${SENTRY_URL_RESOLVED:-n/a}$([[ "${SENTRY_BASELINE_OK}" == true ]] || echo ' (HTTP-проверка пропущена)')
 
 ## Тайминги
 
-| Событие | С, от остановки |
+| Событие | С, от отказа |
 |---|---|
+| Изоляция включена | $(fmt "${t_isolated}") |
 | ВМ остановлена | $(fmt "${t_stopped}") |
 | Мастер PostgreSQL и Valkey уведён из зоны | $(fmt "${t_db_failover}") |
 | Узел \`NotReady\` | $(fmt "${t_notready}") |
@@ -764,7 +885,13 @@ log "Отчёт: ${REPORT_MD}"
 if [[ "${RESTORE}" != true ]]; then
   echo
   echo "Узел оставлен как есть (--no-restore)."
-  echo "Если ВМ ещё существует: yc compute instance start --id ${instance_id}"
-  echo "Если её уже пересоздала группа узлов, дождитесь Ready:"
-  echo "  kubectl get nodes -l topology.kubernetes.io/zone=${ZONE}"
+  if [[ "${METHOD}" == "drop" ]]; then
+    echo "Изоляция снимется таймером (${DROP_TIMEOUT} с от старта). Метки и DaemonSet остались:"
+    echo "  kubectl label node -l chaos.patsevanton/zone-isolate chaos.patsevanton/zone-isolate-"
+    echo "  kubectl -n chaos delete ds zone-isolate"
+  else
+    echo "Если ВМ ещё существует: yc compute instance start --id ${instance_id}"
+    echo "Если её уже пересоздала группа узлов, дождитесь Ready:"
+    echo "  kubectl get nodes -l topology.kubernetes.io/zone=${ZONE}"
+  fi
 fi

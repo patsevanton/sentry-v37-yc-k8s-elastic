@@ -10,7 +10,7 @@
 - Sentry в Kubernetes через Helm-чарт.
 - S3 filestore (Yandex Object Storage) для артефактов Sentry (debug-символы, source maps).
 - KEDA — автоскейлинг воркеров Sentry по накоплению сообщений в Kafka-очередях.
-- VictoriaMetrics K8s Stack (VMSingle, VMAgent, Grafana, vmalert, node-exporter, kube-state-metrics).
+- VictoriaMetrics K8s Stack (VMCluster: vmstorage/vmselect/vminsert, VMAgent, Grafana, vmalert, node-exporter, kube-state-metrics).
 - Мониторинг Sentry через Prometheus exporter.
 - Мониторинг Strimzi Kafka в Grafana (JMX Prometheus Exporter и Kafka Exporter через VMPodScrape).
 - Демо-клиенты Sentry (Python/FastAPI, Node.js/Express).
@@ -24,8 +24,8 @@
 Как размещены ресурсы стенда:
 
 - Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible.
-- Бюджет дисков и квоты. Квота `network-ssd` — около 340 GiB в A и D и 256 GiB в E; на зону приходятся три диска узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB) и Keeper (10 GiB), всего 310 GiB. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper). Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU, 16 GiB RAM и 32 GiB SSD в каждой зоне: в E выходит 56 vCPU, 224 GiB RAM и около 465 GiB SSD, поэтому квоту E надо поднять до применения.
-- Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator) и Grafana, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
+- Бюджет дисков и квоты. Квота `network-ssd` — около 340 GiB в A и D и 256 GiB в E; на зону приходятся три диска узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB) и Keeper (10 GiB), а также тома мониторинга (vmstorage 10 GiB, vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB), всего 323 GiB. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper). Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU, 16 GiB RAM и 32 GiB SSD в каждой зоне: в E выходит 56 vCPU, 224 GiB RAM и около 465 GiB SSD, поэтому квоту E надо поднять до применения.
+- Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator), Grafana, vmstorage, vmselect и Alertmanager, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), три хоста в A, D и E: мастер и две реплики.
 - Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), три хоста в A, D и E: мастер и две реплики.
 - Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
@@ -151,7 +151,15 @@ kubectl get crd | grep monitoring.coreos.com
 
 ### 2. VictoriaMetrics K8s Stack
 
-Стек [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) поднимает оператор VictoriaMetrics, **VMSingle**, **VMAgent**, **Grafana**, **vmalert**, Alertmanager, **node-exporter** и **kube-state-metrics**.
+Стек [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) поднимает оператор VictoriaMetrics, **VMCluster** (vmstorage, vmselect, vminsert), **VMAgent**, **Grafana**, **vmalert**, Alertmanager, **node-exporter** и **kube-state-metrics**.
+
+Хранилище метрик — `VMCluster`, а не `VMSingle`: `replicationFactor: 3` и три `vmstorage` по одной реплике на зону. Отказ зоны оставляет две копии каждой точки, чтение и запись продолжаются, Grafana и KEDA не теряют данные. Одиночный `VMSingle` в этой схеме — единая точка отказа: его под живёт в одной зоне, и вместе с ней пропадает вся история метрик. `vmselect` и `vminsert` тоже по три и два пода с `topologySpreadConstraints` по зоне, `vmagent` и `vmalert` — по две реплики (HA, не шардирование), поэтому `dedup.minScrapeInterval: 20s` задан и на `vmstorage`, и на `vmselect`. PDB у `vmstorage` и `vmselect` — `minAvailable: 2`, у остальных — `1`.
+
+Все компоненты стека запускаются с `priorityClassName: vmks-critical` ([k8s/priority-class.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/priority-class.yaml)): мониторинг не должен вытесняться нагрузкой Sentry под memory pressure. Манифест применяется до helm-релиза.
+
+Публичный вход в метрики — `vmselect` (`vmselect.<IP>.sslip.io`). Prometheus API в кластерном режиме живёт под префиксом `/select/<tenant>/prometheus`, поэтому запросы идут на `http://vmselect.<IP>.sslip.io/select/0/prometheus/api/v1/query`.
+
+Схема на стенде ещё не разворачивалась: `vmks-values.yaml` проверен рендером helm 0.99.1 (получается `VMCluster` с тремя `vmstorage` и `vmselect`), фактическую готовность кластера и поведение при отказе зоны нужно подтвердить первым развёртыванием.
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
@@ -160,6 +168,7 @@ Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§10) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
 ```bash
+kubectl apply -f k8s/priority-class.yaml
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
   --version 0.99.1 \
@@ -207,7 +216,7 @@ kubectl -n keda get pods
 kubectl get crd | grep "keda.sh"
 ```
 
-Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle) и по CPU. Для snuba-консьюмеров есть отдельный [k8s/keda-snuba-consumers.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-snuba-consumers.yaml) — скейлит группы `snuba-consumers` и `transactions_group` по лагу. Третий манифест, [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml), поднимает пул `sentry-taskworker-ingest` по лагу топика `taskworker-ingest`. Применяются после установки Sentry (§5) и мониторинга (§2, §6.1):
+Манифест с `ScaledObject` лежит в [k8s/keda-ingest-consumer-events.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-ingest-consumer-events.yaml): скейлит `sentry-ingest-consumer-events` по `kafka_consumergroup_lag` группы `ingest-consumer` на топике `ingest-events` (метрику отдаёт Kafka Exporter Strimzi, читается из vmselect) и по CPU. Для snuba-консьюмеров есть отдельный [k8s/keda-snuba-consumers.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-snuba-consumers.yaml) — скейлит группы `snuba-consumers` и `transactions_group` по лагу. Третий манифест, [k8s/keda-taskworker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/keda-taskworker.yaml), поднимает пул `sentry-taskworker-ingest` по лагу топика `taskworker-ingest`. Применяются после установки Sentry (§5) и мониторинга (§2, §6.1):
 
 ```bash
 kubectl apply -f k8s/keda-ingest-consumer-events.yaml
@@ -400,7 +409,7 @@ kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 ```
 
 - **minReplicaCount:** 1, **maxReplicaCount:** 24 (48 партиций ÷ 2 процесса на под)
-- **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из VMSingle (§6.1). Порог `5000`, activation-порог `500`
+- **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из vmselect (§6.1). Порог `5000`, activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
 - **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
 
@@ -482,9 +491,9 @@ kubectl -n sentry port-forward svc/sentry-prometheus-exporter 9790:9790 &
 curl -s --max-time 90 http://localhost:9790/metrics/ | grep -E 'sentry_open_issue_events|sentry_events_total|sentry_issues_bucket'
 kill %1
 
-# 5. Метрики видны в VMSingle
+# 5. Метрики видны в VictoriaMetrics (vmselect)
 LB_IP=$(terraform output -raw ingress_public_ip)
-curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/query?query=sentry_open_issue_events" | python3 -m json.tool
+curl -s "http://vmselect.${LB_IP}.sslip.io/select/0/prometheus/api/v1/query?query=sentry_open_issue_events" | python3 -m json.tool
 ```
 
 > **Стоимость сбора метрик растёт с числом проектов.** Экспортёр делает по
@@ -530,7 +539,7 @@ kubectl -n vmks get vmpodscrape
 2. Проверьте, что метрики доходят:
 
 ```bash
-curl -s "http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query?query=kafka_consumergroup_lag" | jq '.data.result | length'
+curl -s "http://vmselect-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8481/select/0/prometheus/api/v1/query?query=kafka_consumergroup_lag" | jq '.data.result | length'
 ```
 
 Ожидаемые метрики: `kafka_server_*` (JMX), `kafka_consumergroup_lag` и `kafka_topic_partition_current_offset` (Kafka Exporter), `strimzi_*` (оператор).
@@ -569,7 +578,7 @@ kubectl apply -f k8s/vmscrape-clickhouse-server.yaml
 Проверка — в VictoriaMetrics должны появиться метрики со всех трёх реплик:
 
 ```bash
-curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/label/__name__/values" \
+curl -s "http://vmselect.${LB_IP}.sslip.io/select/0/prometheus/api/v1/label/__name__/values" \
   | python3 -c 'import json,sys; print([n for n in json.load(sys.stdin)["data"] if n.startswith("ClickHouse")][:5])'
 ```
 
@@ -582,7 +591,7 @@ LB_IP=$(terraform output -raw ingress_public_ip)
 echo "http://sentry.${LB_IP}.sslip.io"
 ```
 
-> Sentry публикуется не стандартным `Ingress`, а `IngressRoute` (`traefikIngressRoute.enabled` в `values_sentry.yaml`): ingest (`/api/<project>/…`, `/api/store`, `/api/0/relays`) должен уходить в `relay`, остальное — в `web`, а в `Ingress` регэкспы не выразить. Grafana и VMSingle остаются обычными `Ingress` с классом `traefik`.
+> Sentry публикуется не стандартным `Ingress`, а `IngressRoute` (`traefikIngressRoute.enabled` в `values_sentry.yaml`): ingest (`/api/<project>/…`, `/api/store`, `/api/0/relays`) должен уходить в `relay`, остальное — в `web`, а в `Ingress` регэкспы не выразить. Grafana и vmselect остаются обычными `Ingress` с классом `traefik`.
 
 > **sslip.io** — бесплатный wildcard-DNS: `<anything>.<IP>.sslip.io` всегда резолвится в `<IP>`. Собственная DNS-зона не нужна: имя `sentry.<IP>.sslip.io` автоматически резолвится в IP балансировщика Traefik.
 
@@ -712,7 +721,12 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 ### 10. Отказ зоны: тест устойчивости
 
-Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-e`), по одной node group в каждой. Отказ зоны проверяется остановкой узла. Это не `drain`: поды не вытесняются, а теряют узел вместе с зоной. Сценарий разрушительный — запускайте его только на одноразовом стенде.
+Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-e`), по одной node group в каждой. Отказ зоны моделируется двумя способами:
+
+- `--method stop` (по умолчанию) — остановка ВМ узла: `yc compute instance stop --id`. Гость гасится штатно, сокеты закрываются `FIN`/`RST`, клиент сразу видит обрыв. Проверяется сценарий «узел пропал»: managed node group пересоздаёт ВМ, поды возвращаются.
+- `--method drop` — сетевая изоляция всей зоны через `iptables DROP`. На узлах зоны поднимается DaemonSet [k8s/chaos/zone-isolate-daemonset.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/zone-isolate-daemonset.yaml), который ставит `DROP` на `INPUT`, `OUTPUT` и `FORWARD` и снимает правила сам через `--drop-timeout`. Пакеты пропадают молча: клиент висит до сетевого или прикладного таймаута, kubelet теряет apiserver и узел уходит в `NotReady`. Это ближе к реальной потере зоны — именно в таких условиях проявляются ошибки автоматического переключения ([разбор на стенде Mindbox](https://habr.com/ru/companies/mindbox/articles/1114600/)).
+
+Ни один из режимов не делает `drain`: поды не вытесняются, а теряют узел вместе с зоной. Сценарий разрушительный — запускайте его только на одноразовом стенде.
 
 **Раскладка по зонам.** Чтобы потеря зоны не уносила кворум, поды разведены жёстким `topologySpreadConstraints` по `topology.kubernetes.io/zone` (`whenUnsatisfiable: DoNotSchedule`, `maxSkew: 1`):
 
@@ -735,21 +749,26 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 # снять замер отказа и не ждать возврата узла
 ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
+
+# сетевая изоляция всей зоны через iptables DROP (ближе к реальной потере зоны)
+./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes
 ```
 
 | Флаг | По умолчанию | Что задаёт |
 |---|---|---|
-| `--zone` | — (обязателен) | зона, узел которой останавливается |
-| `--node` | единственный узел зоны | конкретный узел, если в зоне их несколько |
+| `--zone` | — (обязателен) | зона, которая выводится из строя |
+| `--method` | `stop` | способ отказа: `stop` — остановка ВМ узла, `drop` — `iptables DROP` на всех узлах зоны |
+| `--node` | единственный узел зоны | конкретный узел для `--method stop`, если в зоне их несколько (`drop` изолирует всю зону) |
+| `--drop-timeout` | `600` | сколько секунд держится изоляция в режиме `drop` |
 | `--wait-timeout` | `1800` | сколько секунд ждать восстановления |
 | `--poll-interval` | `10` | шаг опроса состояния |
 | `--no-restore` | выключен | не ждать возврата узла, выйти после замера отказа |
 | `--artifacts-dir` | `artifacts` | куда писать отчёты |
 | `--yes` | выключен | не спрашивать подтверждение |
 
-Скрипт делает шесть шагов: проверяет раскладку 1/1/1 (и предупреждает, если поды собраны в одной зоне), снимает состояние компонентов, останавливает ВМ узла (`yc compute instance stop --id`), уводит мастер PostgreSQL и Valkey из отключаемой зоны, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт возврата узла (managed node group пересоздаёт ВМ; если она осталась `STOPPED`, скрипт запустит её сам), пишет отчёт.
+Скрипт делает шесть шагов: проверяет раскладку 1/1/1 (и предупреждает, если поды собраны в одной зоне), снимает состояние компонентов, выводит зону из строя, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт восстановления, пишет отчёт. В режиме `stop` зона выводится остановкой ВМ (`yc compute instance stop --id`) с принудительным уводом мастера PostgreSQL и Valkey из отключаемой зоны; в режиме `drop` — маркировкой узлов зоны (`chaos.patsevanton/zone-isolate=true`), DaemonSet ставит `DROP`, а через `--drop-timeout` снимает правила сам, после чего скрипт удаляет DaemonSet и метки.
 
-Мастер managed-БД не падает вместе с узлом: хост базы — отдельная ВМ, и похостовой остановки в API нет. Поэтому скрипт после остановки узла принудительно переводит мастер в живую зону: `yc managed-postgresql cluster start-failover --host <реплика>` и `yc managed-redis cluster start-failover --failover-type switch-from-hostnames`. Если мастер уже вне отключаемой зоны, шаг пропускается.
+Мастер managed-БД не падает вместе с узлом: хост базы — отдельная ВМ, и похостовой остановки в API нет. Поэтому в режиме `stop` скрипт после остановки узла принудительно переводит мастер в живую зону: `yc managed-postgresql cluster start-failover --host <реплика>` и `yc managed-redis cluster start-failover --failover-type switch-from-hostnames`. Если мастер уже вне отключаемой зоны, шаг пропускается. В режиме `drop` мастер не трогается: `iptables` на узлах кластера не задевает хосты managed-сервиса, и проверяется только data plane Sentry.
 
 Отчёт складывается в `artifacts/zone-failure-<время>/`:
 
@@ -768,7 +787,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
 | Redis | Yandex Managed Valkey: мастер и две реплики в A, D и E, failover переключает сервис, особый FQDN мастера не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
 | Traefik | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
-| Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и VMSingle на живых узлах отвечают |
+| Наблюдаемость | метрики с отказавшей зоны пропадают | Grafana и vmselect на живых узлах отвечают, `vmstorage` и `vmselect` переживают потерю одной реплики |
 
 Провалом считаются: потеря кворума Keeper, остановка записи в Kafka, поды остановленного узла, оставшиеся `Pending` после `Ready` узла (кроме зонального PVC — он возвращается только со своей зоной), и Sentry, не восстановившийся за `--wait-timeout`. Восстановление подов считается по конкретному узлу, а не по зоне: часть подов после отказа переезжает в другую зону, и «подов в зоне стало как было» не выполняется уже никогда.
 
@@ -780,6 +799,8 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 - Принудительный failover мастера PostgreSQL и Valkey — односторонний: после прогона мастер остаётся в живой зоне и обратно скрипт его не возвращает. Это осознанно: возвращать мастер в только что отказавшую зону незачем.
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
 - Это тест потери зоны, а не планового обслуживания. Для `drain` действуют PDB: у Kafka `minAvailable: 2`, а у ClickHouse и Keeper оператор Altinity создаёт по одному PDB на кластер с `maxUnavailable: 1` (`chi-sentry-clickhouse-sentry-cluster` и `chk-clickhouse-keeper-keeper-cluster`; `pdbManaged` по умолчанию включён). То есть одновременно вытесняется не больше одного пода из трёх, а отказ зоны PDB не ограничивает: остановка preemptible-узла — недобровольное прерывание.
+- Режим `drop` снять досрочно нельзя: пока правила `DROP` стоят, kubelet недоступен и `kubectl exec` до узла не доходит. Изоляция снимается только по таймеру `--drop-timeout`. Если контейнер DaemonSet будет убит раньше, правила останутся до перезагрузки ВМ — поэтому режим допустим только на одноразовом стенде.
+- Режим `drop` на стенде ещё не прогонялся: стенда нет. Проверено только, что `vmks-values.yaml` рендерится helm 0.99.1, скрипт проходит `bash -n` и `shellcheck`, а манифест DaemonSet разбирается как YAML. Фактическое поведение `iptables` на узлах Yandex Managed K8s (в том числе совместимость с CNI и то, что kubelet успевает уйти в `NotReady`) нужно подтвердить первым прогоном на одноразовом стенде.
 
 Ручной сценарий, если скрипт недоступен:
 
@@ -1210,11 +1231,11 @@ TF_VAR_relay_kafka_compression=zstd terraform apply
 
    ```bash
    # байт в партициях топика events (JMX-метрика Strimzi, суммируется по партициям)
-   curl -s 'http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query' \
+   curl -s 'http://vmselect-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8481/select/0/prometheus/api/v1/query' \
      --data-urlencode 'query=sum by (topic) (kafka_log_log_size{topic=~"events.*"})' | jq -r '.data.result[] | "\(.metric.topic) \(.value[1])"'
 
    # CPU и троттлинг relay
-   curl -s 'http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8428/api/v1/query' \
+   curl -s 'http://vmselect-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:8481/select/0/prometheus/api/v1/query' \
      --data-urlencode 'query=sum(rate(container_cpu_usage_seconds_total{pod=~"sentry-relay.*"}[5m]))' | jq -r '.data.result[0].value[1]'
    ```
 
