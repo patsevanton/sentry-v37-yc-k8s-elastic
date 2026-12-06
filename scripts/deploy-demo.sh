@@ -10,7 +10,7 @@
 #   4. ждёт rollout и проверяет, что события доходят до Sentry.
 #
 # Требования: kubectl с контекстом стенда, namespace sentry с запущенным
-# sentry-web, собранные образы в ghcr.io (см. .github/workflows/docker.yml).
+# sentry-web, собранные images в ghcr.io (см. .github/workflows/docker.yml).
 #
 # Использование:
 #   ./scripts/deploy-demo.sh

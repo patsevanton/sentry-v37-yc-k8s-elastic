@@ -196,7 +196,7 @@ provider "helm" {
   }
 }
 
-# Traefik ставится как OCI-чарт из ghcr.io — оттуда же приходит образ.
+# Traefik ставится как OCI-чарт из ghcr.io — оттуда же приходит image.
 resource "helm_release" "traefik" {
   name             = "traefik"
   chart            = "oci://ghcr.io/traefik/helm/traefik"

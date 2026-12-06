@@ -83,8 +83,8 @@ spec:
         # чего падал в CrashLoopBackOff с `No space left on device` в
         # FileQuorumStateStore, а продюсеры — с `Timed out ProduceRequest`.
         # Ёмкость считайте так:
-        # тема с 48 партициями и retention.bytes=512Mi занимает до 8 GiB на
-        # брокере (16 партиций на брокер), а тем в пайплайне полтора десятка.
+        # топик с 48 партициями и retention.bytes=512Mi занимает до 8 GiB на
+        # брокере (16 партиций на брокер), а топиков в пайплайне полтора десятка.
         size: 100Gi
         class: yc-network-ssd
         kraftMetadata: shared
@@ -143,15 +143,15 @@ spec:
       replica.fetch.max.bytes: 67108864
       message.max.bytes: 52000000
       # Прогон 1200 событий/с упёрся не в CPU брокеров (idle request handler
-      # 96 %), а в сетевые потоки: сотни консьюмеров и продюсеров рвут и
+      # 96 %), а в сетевые threads: сотни консьюмеров и продюсеров рвут и
       # переоткрывают соединения, каждое соединение проходит дорогой
       # SCRAM-SHA-512 handshake, и в логах брокера видно
       # `Unexpected Kafka request of type METADATA during SASL handshake` и
       # `Timed out ProduceRequest in flight (after 1000ms)`. 6 сетевых и 8 io
-      # потоков на такое число клиентов мало.
+      # threads на такое число клиентов мало.
       num.network.threads: 12
       num.io.threads: 16
-      # Репликация: по умолчанию один поток-fetcher на брокер не успевал
+      # Репликация: по умолчанию один fetcher-thread на брокер не успевал
       # вычитывать 48 партиций трёх топиков, ISR схлопывался до одного
       # брокера, и продюсеры получали NOT_ENOUGH_REPLICAS.
       num.replica.fetchers: 4
