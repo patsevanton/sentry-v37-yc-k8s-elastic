@@ -48,7 +48,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   # планировать).
   # Квота зоны A — 96 vCPU, 256 GiB и 340 GiB SSD. Три узла по 16 vCPU дают
   # 48 vCPU, диск узла уменьшен до 50 GiB, чтобы Kafka + ClickHouse + Keeper
-  # в этой же зоне уложились в квоту SSD (см. §12 README).
+  # в этой же зоне уложились в квоту SSD (см. §11 README).
   scale_policy {
     auto_scale {
       min     = 1

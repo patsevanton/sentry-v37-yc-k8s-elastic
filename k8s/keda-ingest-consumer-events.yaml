@@ -4,7 +4,7 @@
 # `sentry-ingest-consumer-events`. Лаг этой группы — прямой показатель того,
 # что консьюмер не успевает за потоком событий, поэтому именно по нему и
 # скейлим. Метрику отдаёт kafka-exporter Strimzi (`kafka_consumergroup_lag`),
-# её скрейпит VMAgent (§7.1), а KEDA читает из VMSingle.
+# её скрейпит VMAgent (§6.1), а KEDA читает из VMSingle.
 #
 # Группа `taskworker-ingest` — следующее звено конвейера (taskbroker →
 # taskworker), поэтому здесь её нет: этот ScaledObject поднимает только

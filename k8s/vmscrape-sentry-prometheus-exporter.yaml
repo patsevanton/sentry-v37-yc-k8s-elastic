@@ -20,6 +20,6 @@ spec:
       # Экспортёр ходит в API Sentry: на каждый открытый issue он делает запрос
       # current-release, это ~2s на issue. Сотня issue в проекте — это минуты.
       # Поэтому интервал и таймаут увеличены, а список проектов ограничен
-      # через ConfigMap sentry-exporter-config (см. README §7).
+      # через ConfigMap sentry-exporter-config (см. README §6).
       scrape_interval: 300s
       scrapeTimeout: 600s

@@ -22,7 +22,7 @@
 # 1500 событий/с узел 16 vCPU / 64 GiB и лимит 3 CPU на под: 30 подов — это
 # ~90 vCPU по лимитам при 3–3–1 узлах (104 vCPU), то есть запас есть, но
 # первым делом проверьте троттлинг `sentry-taskbroker-ingest` (см. README
-# §12): диспетчер один (SQLite), и воркеры его не обгонят.
+# §11): диспетчер один (SQLite), и воркеры его не обгонят.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -62,7 +62,7 @@ spec:
           })
         # Порог — размер бэклога на под: лаг 60 тыс. даёт 12 подов, лаг 6 тыс.
         # — один. Метрику отдаёт kafka-exporter Strimzi, скрейпит VMAgent,
-        # KEDA читает из VMSingle (README §7.1).
+        # KEDA читает из VMSingle (README §6.1).
         threshold: "5000"
         activationThreshold: "500"
     - type: cpu
