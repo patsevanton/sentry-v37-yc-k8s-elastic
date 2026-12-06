@@ -211,13 +211,16 @@ kubectl config view --minify >"${RUN_DIR}/raw/kube-context.txt" 2>&1 || true
 } >"${RUN_DIR}/raw/params.txt"
 
 lag() {
+  # VMCluster: лаг читается из vmselect, а Prometheus API живёт под
+  # префиксом /select/<tenant>/prometheus.
   local port=18428
-  kubectl -n vmks port-forward svc/vmsingle-vmks-victoria-metrics-k8s-stack "${port}:8428" \
+  local api="http://127.0.0.1:${port}/select/0/prometheus/api/v1/query"
+  kubectl -n vmks port-forward svc/vmselect-vmks-victoria-metrics-k8s-stack "${port}:8481" \
     >/dev/null 2>&1 &
   local pf_pid=$!
   local ready=false
   for _ in $(seq 1 20); do
-    if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    if curl -sfG "${api}" --data-urlencode 'query=1' >/dev/null 2>&1; then
       ready=true
       break
     fi
@@ -227,7 +230,7 @@ lag() {
     kill "$pf_pid" >/dev/null 2>&1 || true
     return 1
   fi
-  curl -sfG "http://127.0.0.1:${port}/api/v1/query" \
+  curl -sfG "${api}" \
     --data-urlencode 'query=sum(kafka_consumergroup_lag{consumergroup="ingest-consumer",topic="ingest-events"})' \
     | jq -r '.data.result[0].value[1] // empty'
   kill "$pf_pid" >/dev/null 2>&1 || true
