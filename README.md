@@ -23,7 +23,8 @@
 
 Как размещены ресурсы стенда:
 
-- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper). Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU, 16 GiB RAM и 32 GiB SSD в каждой зоне: в E выходит 56 vCPU, 224 GiB RAM и около 465 GiB SSD, поэтому квоту E надо поднять до применения.
+- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible.
+- Бюджет дисков и квоты. Квота `network-ssd` — около 340 GiB в A и D и 256 GiB в E; на зону приходятся три диска узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB) и Keeper (10 GiB), всего 310 GiB. Квоты A/D — 96 vCPU и 256 GiB; под три узла в E нужны 48 vCPU, 192 GiB RAM и около 400 GiB SSD (узлы плюс тома Kafka, ClickHouse и Keeper). Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU, 16 GiB RAM и 32 GiB SSD в каждой зоне: в E выходит 56 vCPU, 224 GiB RAM и около 465 GiB SSD, поэтому квоту E надо поднять до применения.
 - Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator) и Grafana, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), три хоста в A, D и E: мастер и две реплики.
 - Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), три хоста в A, D и E: мастер и две реплики.
@@ -996,13 +997,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 ingest-воркеров вырос с 12 до 30 подов, брокеры Kafka получили больше CPU
 и диск 100 GiB.
 
-Бюджет дисков пришлось пересчитать: квота `network-ssd` — около 340 GiB в
-зонах A и D и 256 GiB в E, а на зону приходятся ещё Kafka (100 GiB), ClickHouse
-(40 GiB), Keeper (10 GiB) и контроллер Kafka (10 GiB). Поэтому диск узла
-уменьшен с 65 до 50 GiB: три узла (с запасом на autoscale) укладываются
-в квоту вместе с томами. В E при трёх узлах выходит 150 GiB дисков узлов
-плюс 160 GiB томов, то есть ~310 GiB — квоту зоны E нужно поднять примерно
-до 400 GiB, иначе третий узел не создастся.
+Бюджет дисков и квоты — в разделе «Как размещены ресурсы стенда».
 
 Что изменено относительно «лабораторного» профиля:
 
@@ -1086,18 +1081,6 @@ concurrency 96).
   `message.timeout.ms=60000`) — меньше байт на партицию и реже таймауты;
 - `maxReplicaCount` у `ingest-consumer-events` приведён к
   `numPartitions / concurrency` = 24.
-
-Отдельно про зону E. Профиль в `k8s.tf` уравнен по зонам, потому что раньше
-узел в E был 8 vCPU / 32 GiB и нёс брокер Kafka, реплику ClickHouse, Keeper
-и часть консьюмеров: при раскладке 1/1/1 это структурный перекос, у A/D
-ресурсов было вдвое больше. Сейчас **во всех трёх зонах узел 16 vCPU / 64 GiB,
-диск 50 GiB и autoscale 1–3** (старт 2 в A/D, 1 в E). Под три узла в E
-нужны квоты 48 vCPU, 192 GiB RAM и около 400 GiB SSD; пока они не подняты,
-`terraform apply` в E не пройдёт.
-
-Пометка: этот абзац и строку про квоты в разделе «Как размещены ресурсы
-стенда» оставляем, только пока стенд упирается в квоты. Если квот хватает
-без пересчёта, текст про квоты удалить.
 
 #### 11.4. Контрольный прогон с несколькими проектами
 
