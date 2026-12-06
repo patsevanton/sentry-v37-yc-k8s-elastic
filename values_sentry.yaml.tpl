@@ -154,6 +154,15 @@ externalKafka:
     enabled: ${external_kafka.provisioning.enabled}
     replicationFactor: ${external_kafka.provisioning.replicationFactor}
     numPartitions: ${external_kafka.provisioning.numPartitions}
+%{ if length(external_kafka.provisioning.topicOverrides) > 0 ~}
+    # Точечные переопределения для топиков, которым нужно больше партиций,
+    # чем дефолт (см. templatefile.tf).
+    topicOverrides:
+%{ for topic, override in external_kafka.provisioning.topicOverrides ~}
+      "${topic}":
+        partitions: ${override.partitions}
+%{ endfor ~}
+%{ endif ~}
     resources:
       requests:
         cpu: 100m

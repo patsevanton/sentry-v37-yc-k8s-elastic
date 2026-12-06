@@ -82,9 +82,10 @@ spec:
         # 100 GiB: на прогоне 800 событий/с брокер заполнял диск за час, после
         # чего падал в CrashLoopBackOff с `No space left on device` в
         # FileQuorumStateStore, а продюсеры — с `Timed out ProduceRequest`.
-        # Ёмкость считайте так:
-        # топик с 48 партициями и retention.bytes=512Mi занимает до 8 GiB на
-        # брокере (16 партиций на брокер), а топиков в пайплайне полтора десятка.
+        # Ёмкость считайте так: топик с 48 партициями и retention.bytes=512Mi
+        # занимает до 8 GiB на брокере (16 партиций на брокер). Сейчас столько
+        # партиций только у `ingest-events`, у `events` — 24, у остальных
+        # топиков — 6 (см. templatefile.tf).
         size: 100Gi
         class: yc-network-ssd
         kraftMetadata: shared
@@ -152,7 +153,8 @@ spec:
       num.network.threads: 12
       num.io.threads: 16
       # Репликация: по умолчанию один fetcher-thread на брокер не успевал
-      # вычитывать 48 партиций трёх топиков, ISR схлопывался до одного
+      # вычитывать партиции трёх основных топиков (48 у `ingest-events`,
+      # 24 у `events`, 12 у `transactions`), ISR схлопывался до одного
       # брокера, и продюсеры получали NOT_ENOUGH_REPLICAS.
       num.replica.fetchers: 4
       # Очередь запросов по умолчанию 500: при шторме переподключений она

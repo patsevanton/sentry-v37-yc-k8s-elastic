@@ -42,14 +42,36 @@ locals {
       enabled           = var.external_kafka_provisioning_enabled
       replicationFactor = 3
       # Партиции — потолок параллелизма консьюмеров: KEDA не поднимет больше
-      # подов, чем партиций, лишние только перебалансируют группу. Замер на
-      # стенде (16 КиБ события): один процесс консьюмера обрабатывает
-      # ~20–28 событий/с, то есть 48 партиций × 2 процесса/под — это
-      # ~2000 событий/с по консьюмерам. Профиль 800 событий/с показал, что
-      # потолок был не здесь: очередь встала в taskworker-ingest (см. README,
-      # §11). Меняя число партиций, правьте maxReplicaCount в
-      # k8s/keda-ingest-consumer-events.yaml.
-      numPartitions = 48
+      # подов, чем партиций, лишние только перебалансируют группу. Поэтому
+      # число партиций задаётся не «на всякий случай» одно на все топики:
+      # каждая партиция — это сегменты, индексы и файловые дескрипторы на трёх
+      # брокерах, а log.retention.bytes считается на партицию. Дефолт — 6,
+      # большее значение только там, где его требует масштабирование
+      # консьюмеров.
+      numPartitions = 6
+      topicOverrides = {
+        # Замер на стенде (16 КиБ события): один процесс консьюмера
+        # обрабатывает ~20–28 событий/с, то есть 48 партиций × 2 процесса/под —
+        # это ~2000 событий/с по консьюмерам. Профиль 800 событий/с показал,
+        # что потолок был не здесь: очередь встала в taskworker-ingest
+        # (см. README, §11). Меняя число партиций, правьте maxReplicaCount в
+        # k8s/keda-ingest-consumer-events.yaml: maxReplicaCount =
+        # numPartitions / concurrency (сейчас 48 / 2 = 24).
+        "ingest-events" = { partitions = 48 }
+
+        # Snuba-консьюмеры читают `events` и `transactions` по одному процессу
+        # на под, KEDA поднимает до 12 подов (k8s/keda-snuba-consumers.yaml).
+        # У `events` запас ×2 на рост реплик, у `transactions` — ровно по
+        # числу подов.
+        "events"       = { partitions = 24 }
+        "transactions" = { partitions = 12 }
+
+        # Commit log должен совпадать по числу партиций с исходным топиком:
+        # post-process-forwarder синхронизирует его через
+        # --synchronize-commit-log-topic, но лучше объявить явно.
+        "snuba-commit-log"              = { partitions = 24 }
+        "snuba-transactions-commit-log" = { partitions = 12 }
+      }
     }
   }
 

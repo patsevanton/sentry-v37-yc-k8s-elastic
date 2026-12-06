@@ -23,9 +23,10 @@ spec:
   scaleTargetRef:
     name: sentry-snuba-consumer
   minReplicaCount: 1
-  # В топике `events` 48 партиций, но узкое место — запись в ClickHouse,
-  # а не число партиций: 12 подов rust-consumer закрывают поток событий ~1500
-  # событий/с при 2 CPU на под.
+  # В топике `events` 24 партиции — вдвое больше, чем подов: узкое место —
+  # запись в ClickHouse, а не число партиций, и 12 подов rust-consumer
+  # закрывают поток событий ~1500 событий/с при 2 CPU на под. У `transactions`
+  # 12 партиций ровно по числу подов.
   maxReplicaCount: 12
   advanced:
     horizontalPodAutoscalerConfig:
