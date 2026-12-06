@@ -43,11 +43,10 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # 16 vCPU / 64 GiB на узел: профиль 800 событий/с упирался в CPU узлов
-  # 8 vCPU / 32 GiB, а пул taskworker не мог вырасти (24 × 2 CPU некуда
-  # планировать).
+  # 16 vCPU / 64 GiB на узел: пулу taskworker нужно 24 × 2 CPU, на узлах
+  # 8 vCPU / 32 GiB он не планируется.
   # Квота зоны A — 96 vCPU, 256 GiB и 340 GiB SSD. Три узла по 16 vCPU дают
-  # 48 vCPU, диск узла уменьшен до 50 GiB, чтобы Kafka + ClickHouse + Keeper
+  # 48 vCPU, диск узла — 50 GiB, чтобы Kafka + ClickHouse + Keeper
   # в этой же зоне уложились в квоту SSD (см. §11 README).
   scale_policy {
     auto_scale {
@@ -197,10 +196,7 @@ provider "helm" {
   }
 }
 
-# Traefik вместо ingress-nginx: проект ingress-nginx заархивирован (март 2026),
-# новых релизов и исправлений в нём больше не будет. Чарт ставится как OCI из
-# ghcr.io — оттуда же приходит образ, поэтому Terraform не зависит от cr.yandex
-# (он периодически недоступен по TCP, и чарт из него не скачивается).
+# Traefik ставится как OCI-чарт из ghcr.io — оттуда же приходит образ.
 resource "helm_release" "traefik" {
   name             = "traefik"
   chart            = "oci://ghcr.io/traefik/helm/traefik"
@@ -223,8 +219,8 @@ resource "helm_release" "traefik" {
       }
       deployment = {
         # Две реплики в разных зонах: с одной репликой отказ её зоны роняет
-        # весь внешний доступ (на ingress-nginx это давало простой ~80 с, пока
-        # под не переезжал на живой узел).
+        # весь внешний доступ примерно на 80 с, пока под переезжает на живой
+        # узел.
         replicas = 2
       }
       topologySpreadConstraints = [
@@ -250,7 +246,7 @@ resource "helm_release" "traefik" {
           loadBalancerIP = local.ingress_public_ip
         }
       }
-      # JSON-логи доступа вместо nginx log-format-upstream: те же поля
+      # JSON-логи доступа: те же поля
       # (метод, статус, путь, время, User-Agent, X-Forwarded-For, Referer).
       accessLog = {
         enabled = true

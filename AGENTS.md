@@ -25,7 +25,7 @@
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
 - **Application**: Sentry v37.0.0 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
-- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`), in-cluster Redis выключен
+- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
 - **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)

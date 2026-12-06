@@ -1,4 +1,4 @@
-# Strimzi Kafka (KRaft) для Sentry вместо Yandex Managed Kafka.
+# Strimzi Kafka (KRaft) для Sentry.
 #
 # Схема отказоустойчивости взята из стенда
 # https://github.com/patsevanton/strimzi-kafka-chaos-testing:
@@ -79,10 +79,10 @@ spec:
     volumes:
       - id: 0
         type: persistent-claim
-        # 100 GiB вместо 20 GiB: на прогоне 800 событий/с том 20 GiB
-        # заполнялся за час (19.4 GiB из 20), после чего брокеры падали в
-        # CrashLoopBackOff с `No space left on device` в FileQuorumStateStore,
-        # а продюсеры — с `Timed out ProduceRequest`. Ёмкость считайте так:
+        # 100 GiB: на прогоне 800 событий/с брокер заполнял диск за час, после
+        # чего падал в CrashLoopBackOff с `No space left on device` в
+        # FileQuorumStateStore, а продюсеры — с `Timed out ProduceRequest`.
+        # Ёмкость считайте так:
         # тема с 48 партициями и retention.bytes=512Mi занимает до 8 GiB на
         # брокере (16 партиций на брокер), а тем в пайплайне полтора десятка.
         size: 100Gi
