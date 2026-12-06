@@ -2,7 +2,7 @@
 # оркестрация — scripts/test-nodestore-perf.sh.
 #
 # loadgen.py  — события через Sentry SDK (проверяет весь путь ingest → node).
-# s3bench.py  — PUT/GET напрямую в бакет (латентность Object Storage без Sentry).
+# s3bench.py  — PUT/GET напрямую в бакет (latency Object Storage без Sentry).
 apiVersion: v1
 kind: ConfigMap
 metadata:
