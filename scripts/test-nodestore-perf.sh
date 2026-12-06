@@ -18,7 +18,7 @@
 #
 # Важно про партиции: Sentry кладёт событие в партицию `events` по ключу
 # проекта, поэтому один DSN — это одна партиция. Для профилей от сотен
-# событий/с задавайте несколько проектов (`--projects 12`), иначе весь поток
+# событий/с задавайте несколько проектов (`--projects 12`), иначе весь поток событий
 # уходит в один брокер и замер показывает потолок одной партиции.
 #
 # Требования: kubectl с контекстом стенда, jq, curl. Образы Job'ов
@@ -177,7 +177,7 @@ fi
   || die "нет DSN: задайте --dsn/--dsns, --projects или разверните демо-клиенты (./scripts/deploy-demo.sh)"
 
 if [[ "$ASSUME_YES" != true ]]; then
-  echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${SHARDS} шард(ов) по ${WORKERS} потоков, ${EVENT_BYTES} байт на событие)."
+  echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${SHARDS} шард(ов) по ${WORKERS} threads, ${EVENT_BYTES} байт на событие)."
   echo "Бакет: ${bucket}. События попадут в Sentry и останутся до lifecycle."
   read -r -p "Продолжить? [y/N] " answer
   [[ "$answer" =~ ^[Yy]$ ]] || exit 1
@@ -434,7 +434,7 @@ fi
   echo "- Дата: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   echo "- Namespace: \`${NAMESPACE}\`, бакет: \`${bucket}\`"
   echo "- Цель: ${RPS} событий/с, ${DURATION} с, прогрев ${WARMUP} с, ramp ${RAMP} с, ${EVENT_BYTES} байт/событие"
-  echo "- Генераторы: ${SHARDS} шард(ов) по ${WORKERS} потоков, транзакций в потоке: ${TRANSACTION_RATIO}"
+  echo "- Генераторы: ${SHARDS} шард(ов) по ${WORKERS} threads, транзакций в thread: ${TRANSACTION_RATIO}"
   if [[ -n "${NOTE}" ]]; then
     echo "- Заметка: ${NOTE}"
   fi

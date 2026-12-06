@@ -28,7 +28,7 @@
 | Вложенные спаны | ✅ | ✅ | ✅ | Spans образуют дерево; `inner` — child `outer` |
 | Декоратор `@sentry_sdk.trace` / `@Sentry.trace` | ✅ | ✅ | ❌ | Автоматическая обёртка функции в спан; удобнее, чем `with start_span()` |
 | HTTP Client спаны (requests, fetch, axios) | ✅ | ✅ | ❌ | `http.client` спан создаётся автоматически при вызове внешнего API |
-| База данных (psycopg, asyncpg, prisma) | ✅ | ✅ | ❌ | `db.query` спан — время SQL-запроса, запрос целиком, строка затронутых rows |
+| База данных (psycopg, asyncpg, prisma) | ✅ | ✅ | ❌ | `db.query` спан — время SQL-запроса, запрос целиком, число затронутых rows |
 | Кэш (Redis, Memcached) | ✅ | ✅ | ❌ | `cache.get` / `cache.set` спаны с hit/miss статусом |
 | Очереди (Kafka, Celery, RabbitMQ) | ✅ | ✅ | ❌ | `queue.publish` / `queue.process` спаны; важно для проекта с Kafka Strimzi в кластере |
 | Distributed Tracing (`sentry-trace`, `baggage`) | ✅ | ✅ | ❌ | Проброс trace-контекста через HTTP-заголовки между сервисами; ключевая фича микросервисов |
