@@ -155,7 +155,7 @@ kubectl get crd | grep monitoring.coreos.com
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.1.0**. `ingress-nginx` больше не используется: проект заархивирован (март 2026) и новых релизов не выпускает. OCI-чарт Yandex Marketplace из `cr.yandex` тоже не используется: `cr.yandex` периодически недоступен (TCP timeout), из-за чего `terraform plan` не может скачать чарт даже при живом кластере. У Traefik и чарт, и образ лежат в `ghcr.io`, который из кластера доступен.
+Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.1.0**: чарт и образ лежат в `ghcr.io`, который доступен из кластера.
 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§10) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
@@ -264,11 +264,11 @@ nodestore:
 kubectl -n sentry get configmap sentry-sentry -o jsonpath='{.data.sentry\.conf\.py}' | grep -A5 SENTRY_NODESTORE
 ```
 
-**Cleanup.** Отдельный CronJob чарта (`sentry.cleanup`) чистит PostgreSQL, файлы и nodestore. В шаблоне подняты `activeDeadlineSeconds: 7200`, `concurrencyPolicy: Forbid` и `days` = `var.sentry_cleanup_days`: с дефолтными 100 секундами job убивается по `DeadlineExceeded` ещё до полезной работы.
+**Cleanup.** Отдельный CronJob чарта (`sentry.cleanup`) чистит PostgreSQL, файлы и nodestore. В шаблоне заданы `activeDeadlineSeconds: 7200`, `concurrencyPolicy: Forbid` и `days` = `var.sentry_cleanup_days`: с дефолтными 100 секундами job убивается по `DeadlineExceeded` ещё до полезной работы.
 
 ### 3.3. Kafka на Strimzi
 
-Yandex Managed Kafka больше не используется: Kafka живёт в том же кластере через [Strimzi](https://strimzi.io/). Манифесты — в [k8s/strimzi/](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/tree/main/k8s/strimzi):
+Kafka живёт в том же кластере через [Strimzi](https://strimzi.io/). Манифесты — в [k8s/strimzi/](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/tree/main/k8s/strimzi):
 
 | Файл | Что создаёт |
 |------|-------------|
@@ -382,31 +382,14 @@ echo "http://sentry.$(terraform output -raw ingress_public_ip).sslip.io"
 
 > **sslip.io** — бесплатный wildcard-DNS: `<anything>.<IP>.sslip.io` всегда резолвится в `<IP>`. Не требует делегирования доменной зоны.
 
-**Relay** и **taskbroker** отдельно не настраиваются.
-
-#### Обновление чарта до 37.0.0
-
-В 37.0.0 два ломающих изменения:
-
-- **Redis переехал с `bitnamilegacy/redis` на официальный образ** `docker.io/redis` ([PR #2336](https://github.com/sentry-kubernetes/charts/pull/2336)). Если Redis остаётся в кластере (`redis_enabled = true`), сабчарт `bitnamicharts/redis` 17.11.3 продолжает работать: старт-скрипты, `redis.conf` и health-пробы чарт рендерит сам, поэтому каталог данных (`/data`), формат AOF и PVC не меняются. После обновления master поднимается на существующем AOF без потери буфера.
-- **Удалён `sentry.taskBroker.hooks.skipMigrateJob`** — замены-алиаса нет, вместо него `hooks.taskbrokerMigrate.enabled=false`. На стенде этот ключ не задан, менять values не пришлось.
-
-Остальные манифесты не изменились: `helm template` для 36.2.0 и 37.0.0 с values на момент обновления отличается только версией чарта в лейблах и образом Redis.
-
-```bash
-helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
-  -f values_sentry.yaml --timeout=3600s --wait
-```
-
-После обновления проверьте, что все поды `Running`, а события доходят: `sentry-taskbroker-*` перезапускаются на новом образе. Если Redis ещё в кластере (`redis_enabled = true`), его master `sentry-sentry-redis-master-0` поднимается на существующем PVC; на Managed Valkey подов Redis в кластере нет.
-
-#### Обновление чарта до 36.2.0
-
-В 36.2.0 у каждого postgres-брокера taskbroker может быть своя база: ключ `sentry.taskBroker.brokers[].store.postgres` перекрывает общие настройки из `sentry.taskBroker.store.postgres`. Hook миграций теперь рендерит Job и ConfigMap на каждую базу — `sentry-taskbroker-migrate-<broker>` вместо одного `sentry-taskbroker-migrate` ([PR #2333](https://github.com/sentry-kubernetes/charts/pull/2333)).
-
-На стенде taskbroker работает на SQLite: в `sentry.taskBroker` заданы только ресурсы, postgres-брокеров нет. Поэтому обновление на 36.2.0 не меняет манифесты, кроме версии чарта и сабчарта memcached (0.14.11 → 0.14.14).
-
-Перевести taskbroker на PostgreSQL в текущей конфигурации нельзя: чарт требует прямое подключение к primary и не допускает PgBouncer в transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с `pooling_mode = "TRANSACTION"` ([postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf)). Для перехода понадобится прямой доступ к primary и поднятый `max_connections`: каждая реплика открывает 128 соединений, migrate Job — ещё 64.
+**Relay** и **taskbroker** отдельно не настраиваются. Taskbroker работает на
+SQLite: перевести его на PostgreSQL в текущей конфигурации нельзя. Чарт
+требует прямое подключение к primary и не допускает PgBouncer в
+transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с
+`pooling_mode = "TRANSACTION"`
+([postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf)).
+Для перехода понадобится прямой доступ к primary и поднятый `max_connections`:
+каждая реплика открывает 128 соединений, migrate Job — ещё 64.
 
 #### Автоскейлинг ingest-consumer-events (KEDA ScaledObject)
 
@@ -509,7 +492,7 @@ curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/query?query=sentry_open_issue_
 > плюс отдельный запрос `current-release` на **каждый** открытый issue. На
 > стенде после нагрузочного теста (`perf-1`…`perf-N`, по 100 открытых issue на
 > проект) сбор занимает минуты: экспортёр упирается в `scrapeTimeout` (120s) и
-> Grafana показывает `No data`, а при старом лимите памяти 256Mi —
+> Grafana показывает `No data`, а при исчерпании памяти экспортёр
 > перезапускается с `OOMKilled`.
 >
 > Лечится ограничением списка проектов через ConfigMap (ключ необязательный:
@@ -522,7 +505,7 @@ curl -s "http://vmsingle.${LB_IP}.sslip.io/api/v1/query?query=sentry_open_issue_
 > kubectl -n sentry rollout restart deploy/sentry-prometheus-exporter
 > ```
 >
-> В манифесте уже подняты лимиты (1 vCPU / 1Gi), а gunicorn запускается одним
+> В манифесте заданы лимиты (1 vCPU / 1Gi), а gunicorn запускается одним
 > воркером с одним потоком (`--workers 1 --threads 1 --timeout 900`): каждый
 > воркер собирает метрики сам, и несколько воркеров означают несколько
 > параллельных обходов API.
@@ -552,7 +535,7 @@ curl -s "http://vmsingle-vmks-victoria-metrics-k8s-stack.vmks.svc.cluster.local:
 
 Ожидаемые метрики: `kafka_server_*` (JMX), `kafka_consumergroup_lag` и `kafka_topic_partition_current_offset` (Kafka Exporter), `strimzi_*` (оператор).
 
-3. Дашборд для Managed Kafka из Yandex Monitoring больше не нужен и удалён. Для лага достаточно запроса `sum by (consumergroup) (kafka_consumergroup_lag)` в Grafana; готовый дашборд Sentry — `dashboard/sentry-issues-events-overview.json`.
+3. Для лага достаточно запроса `sum by (consumergroup) (kafka_consumergroup_lag)` в Grafana; готовый дашборд Sentry — `dashboard/sentry-issues-events-overview.json`.
 
 > Сервисный аккаунт `monitoring-viewer-sa` и API-ключ остались в Terraform ([monitoring.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/monitoring.tf), [docs/yc-monitoring-auth.md](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/docs/yc-monitoring-auth.md)) — их можно переиспользовать для метрик других managed-сервисов Yandex Cloud.
 
@@ -702,7 +685,7 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 - [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
 - [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
 - [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
-- [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); сценарий для in-cluster Redis (`redis_enabled = true`), на Managed Valkey подов Redis в кластере нет
+- [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); сценарий для in-cluster Redis (`redis_enabled = true`)
 - [k8s/chaos/kill-sentry-relay.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-relay.yaml) — убийство одного пода `sentry-relay` каждые 5 минут (`Schedule` + `PodChaos`); relay — точка приёма событий от SDK
 - [k8s/chaos/partition-sentry-postgres.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/partition-sentry-postgres.yaml) — разрыв сети из namespace `sentry` к хостам Managed PostgreSQL на 5 минут (`NetworkChaos` + `externalTargets`); хосты уникальны для стенда, их надо заменить
 - [k8s/chaos/stress-snuba-api.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/k8s/chaos/stress-snuba-api.yaml) — CPU-нагрузка 80 % на одном поде `snuba-api` 5 минут (`StressChaos`); под остаётся `Ready`, деградация только по времени ответа
@@ -936,13 +919,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - Потолок стенда — не relay и не ingest-consumer, а пул `sentry-taskworker-ingest`:
   под на 2 CPU обрабатывает ~20 событий/с, четыре пода дают ~85 событий/с.
   Пока этот пул меньше потока, события копятся в `taskworker-ingest`, а не в
-  `ingest-events`, и `objects/event` в отчёте падает. Теперь реплики этого
-  пула считает KEDA по лагу топика (`k8s/keda-taskworker.yaml`, до 30 подов),
-  а не HPA чарта по CPU: `taskWorker.workers[ingest].autoscaling.enabled:
-  false`. Замер ~20 событий/с на под снят при четырёх подах и мог быть
-  ограничен сверху диспетчером `sentry-taskbroker-ingest` (500m CPU, SQLite,
-  один писатель) — поэтому лимит брокера поднят до 1 CPU, и при разборе
-  нового потолка первым делом смотрите его троттлинг.
+  `ingest-events`, и `objects/event` в отчёте падает. Реплики этого пула
+  считает KEDA по лагу топика (`k8s/keda-taskworker.yaml`, до 30 подов); HPA
+  чарта для пула выключен: `taskWorker.workers[ingest].autoscaling.enabled:
+  false`. Замер ~20 событий/с на под снят при четырёх подах и ограничен сверху
+  диспетчером `sentry-taskbroker-ingest` (2 CPU, SQLite, один писатель): при
+  разборе потолка первым делом смотрите его троттлинг.
 - Партиции — жёсткий потолок параллелизма, а не только числа подов. Один
   под с `--processes 2` — это одно членство в группе: партиции, попавшие
   членству, делятся между двумя процессами пода. Поэтому подов нужно вдвое
@@ -981,10 +963,10 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 - `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
   в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
   на 500m консьюмер не успевает и падает по liveness.
-- Redis больше не в кластере: кэш и буфер событий живут в Yandex Managed
-  Valkey (`redis-managed.tf`). Буфер растёт, пока relay не отдаёт события в
-  Kafka быстрее, чем их приносит SDK. `maxmemory-policy: allkeys-lru` и
-  персистентность `OFF` заданы на кластере: при переполнении вытесняются
+- Кэш и буфер событий живут в Yandex Managed Valkey (`redis-managed.tf`).
+  Буфер растёт, пока relay не отдаёт события в Kafka быстрее, чем их приносит
+  SDK. `maxmemory-policy: allkeys-lru` и персистентность `OFF` заданы на
+  кластере: при переполнении вытесняются
   старые ключи, теряется только неотданный буфер, а принятые события уже в
   Kafka. Managed-сервис не уходит в `OOMKilled`, но память ограничена
   пресетом: `hm3-c4-m16` — это 16 GiB RAM на хост, рабочий профиль для
@@ -992,26 +974,21 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform output -raw sentry_url)/"
 
 #### 11.2. Профиль под высокие нагрузки
 
-Профиль 1200 поднят над предыдущим профилем 800 событий/с: узлы крупнее
-(16 vCPU / 64 GiB во всех зонах), партиций вдвое больше (48), пул
-ingest-воркеров вырос с 12 до 30 подов, брокеры Kafka получили больше CPU
-и диск 100 GiB.
+Профиль рассчитан на 1200 событий/с.
 
 Бюджет дисков и квоты — в разделе «Как размещены ресурсы стенда».
 
-Что изменено относительно «лабораторного» профиля:
-
-| Узел | Профиль 800 | Профиль 1200 |
-|---|---|---|
-| Node group | 8 vCPU / 32 GiB, 1–3 узла в A/D и 1 в E, диск 65 GiB | 16 vCPU / 64 GiB во всех зонах, autoscale 1–3 в каждой (старт 2 в A/D, 1 в E), диск 50 GiB |
-| Kafka | 24 партиции, брокер 2 CPU / 4 GiB (лимит 4 / 12 GiB), том 64 GiB, контроллеры 500m / 1 GiB (лимит 2 / 3 GiB) | 48 партиций, брокер requests 2 CPU / 8 GiB (лимит 8 / 20 GiB), том 100 GiB, контроллеры 1 CPU / 2 GiB (лимит 2 / 4 GiB) |
-| ingest-consumer | до 24 подов × 2 процесса, 300m / 2 CPU | до 24 подов × 2 процесса, 300m / 2 CPU (48 партиций / 2) |
-| relay | HPA до 8 | HPA до 12 |
-| taskWorker | `ingest` — до 12 реплик по лагу (KEDA), requests 300m, лимит 2 CPU / 3 GiB | `ingest` — до 30 реплик по лагу (KEDA), requests 500m, лимит 3 CPU / 4 GiB |
-| snuba consumers | 1–8 реплик по лагу (KEDA) | 1–12 реплик по лагу (KEDA) |
-| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 3 хоста в A, D и E, persistence off, `ALLKEYS_LRU` | без изменений |
-| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 3 хоста в A, D и E | без изменений |
-| ClickHouse | requests 2 CPU / 8 GiB, limits 4 / 12 GiB, том 30 GiB | requests 2 CPU / 8 GiB, limits 8 / 24 GiB, том 40 GiB |
+| Узел | Значение |
+|---|---|
+| Node group | 16 vCPU / 64 GiB во всех зонах, autoscale 1–3 в каждой (старт 2 в A/D, 1 в E), диск 50 GiB |
+| Kafka | 48 партиций, брокер requests 2 CPU / 8 GiB (лимит 8 / 20 GiB), том 100 GiB, контроллеры 1 CPU / 2 GiB (лимит 2 / 4 GiB) |
+| ingest-consumer | до 24 подов × 2 процесса, 300m / 2 CPU (48 партиций / 2) |
+| relay | HPA до 12 |
+| taskWorker | `ingest` — до 30 реплик по лагу (KEDA), requests 500m, лимит 3 CPU / 4 GiB |
+| snuba consumers | 1–12 реплик по лагу (KEDA) |
+| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 3 хоста в A, D и E, persistence off, `ALLKEYS_LRU` |
+| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 3 хоста в A, D и E |
+| ClickHouse | requests 2 CPU / 8 GiB, limits 8 / 24 GiB, том 40 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
 

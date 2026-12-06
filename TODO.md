@@ -1,19 +1,11 @@
 # TODO
 
-## Redis: вынести из кластера в Yandex Managed Valkey
+## Redis (Managed Valkey): проверить failover
 
-**Статус:** Сделано. Redis больше не ставится сабчартом в namespace `sentry`:
-`redis_enabled = false`, `external_redis_enabled = true` в `templatefile.tf`,
-кластер описан в `redis-managed.tf` (Valkey 9.1, `hm3-c4-m16`, два хоста в A и
-D, `allkeys-lru`, persistence off). Пароль чарт читает из Secret
-`managed-redis-credentials`, ключ `redis-password`.
-
-**Что осталось проверить на стенде:**
-
-- failover: отказ зоны с master переключает его на реплику, Sentry
-  переподключается сам, FQDN master не меняется;
-- после отказа зоны сверить, что relay переживает потерю неотданного буфера
-  (persistence off) и не теряет события сверх уже принятых в Kafka.
+- отказ зоны с master переключает его на реплику, Sentry переподключается сам,
+  FQDN master не меняется;
+- после отказа зоны relay переживает потерю неотданного буфера (persistence
+  off) и не теряет события сверх уже принятых в Kafka.
 
 ## ClickHouse
 

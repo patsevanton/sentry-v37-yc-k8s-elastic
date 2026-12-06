@@ -22,11 +22,11 @@ locals {
 
   kafka_credentials_secret_name = "kafka-credentials"
 
-  # Kafka — Strimzi в том же кластере (k8s/strimzi/kafka.yaml), внешний
-  # managed-кластер больше не используется. Sentry подключается по внутреннему
-  # listener'у sasl:9092 (SASL_PLAINTEXT + SCRAM-SHA-512), bootstrap-сервис
-  # создаёт оператор Strimzi. Логин и пароль берутся из Secret
-  # kafka-credentials (в него переносится Secret, который создаёт User Operator).
+  # Kafka — Strimzi в том же кластере (k8s/strimzi/kafka.yaml). Sentry
+  # подключается по внутреннему listener'у sasl:9092 (SASL_PLAINTEXT +
+  # SCRAM-SHA-512), bootstrap-сервис создаёт оператор Strimzi. Логин и пароль
+  # берутся из Secret kafka-credentials (в него переносится Secret, который
+  # создаёт User Operator).
   external_kafka_effective = {
     cluster = [{
       host = "kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local"
@@ -82,8 +82,7 @@ locals {
 
     postgresql_enabled = false
 
-    # Redis — внешний Yandex Managed Valkey (redis-managed.tf). Сабчарт Redis
-    # в namespace sentry больше не ставится.
+    # Redis — внешний Yandex Managed Valkey (redis-managed.tf).
     redis_enabled          = false
     external_redis_enabled = true
     external_redis = {
