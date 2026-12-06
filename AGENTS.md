@@ -13,7 +13,6 @@
 | Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
-| Elasticsearch 9.x | ECK Operator | `backup/elasticsearch.yaml` (не используется) | — |
 | Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
 | Monitoring | VictoriaMetrics K8s Stack v0.99.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
@@ -156,7 +155,7 @@
   (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
   в `ru-central1-f` не хватает свободных ресурсов.
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
-  `topologySpreadConstraints` (`DoNotSchedule`), см. §11 README и
+  `topologySpreadConstraints` (`DoNotSchedule`), см. §10 README и
   `scripts/test-zone-failure.sh`.
 - Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
   1–3 узла в каждой зоне, старт 2 в A/D и 1 в E (квоты A/D — 96 vCPU и 256 GiB,

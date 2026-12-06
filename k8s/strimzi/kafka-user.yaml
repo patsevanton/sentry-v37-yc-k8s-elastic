@@ -3,7 +3,7 @@
 # десятком consumer-групп, поэтому ACL широкие: topic/*, group/*, cluster/*.
 #
 # После применения оператор создаёт Secret `sentry` в этом же namespace с паролем.
-# В namespace sentry переносится Secret `kafka-credentials` (см. README §5).
+# В namespace sentry переносится Secret `kafka-credentials` (см. README §4).
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:

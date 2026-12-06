@@ -1,8 +1,8 @@
-# Дополнение к установке Sentry из README §4 (namespace sentry, сервис sentry-web).
+# Дополнение к установке Sentry из README §3 (namespace sentry, сервис sentry-web).
 # Экспортёр: https://github.com/italux/sentry-prometheus-exporter
-# Нужен Secret sentry-auth-token (ключ token) — см. README §7.
+# Нужен Secret sentry-auth-token (ключ token) — см. README §6.
 # Необязательный ConfigMap sentry-exporter-config (ключ projects) ограничивает
-# список опрашиваемых проектов, см. README §7.
+# список опрашиваемых проектов, см. README §6.
 ---
 apiVersion: apps/v1
 kind: Deployment

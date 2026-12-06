@@ -8,7 +8,7 @@ Terraform автоматически создаёт:
 2. **API-ключ** этого сервисного аккаунта (`yandex_iam_service_account_api_key`) — пригоден как bearer-токен
 3. **K8S Secret** `yc-monitoring-api-key` в namespace `vmks` — из шаблона [k8s/secret-yc-monitoring-api-key.yaml.tpl](../k8s/secret-yc-monitoring-api-key.yaml.tpl)
 
-Сейчас VMAgent эти данные не использует: Managed Kafka выведен из проекта (§4.3 README), а вместе с ним удалён `VMStaticScrape` на `monitoring.api.cloud.yandex.net`. Сервисный аккаунт, ключ и Secret оставлены в Terraform для метрик других managed-сервисов Yandex Cloud.
+Сейчас VMAgent эти данные не использует: Managed Kafka выведен из проекта (§3.3 README), а вместе с ним удалён `VMStaticScrape` на `monitoring.api.cloud.yandex.net`. Сервисный аккаунт, ключ и Secret оставлены в Terraform для метрик других managed-сервисов Yandex Cloud.
 
 ## Почему API-ключ, а не IAM-токен
 

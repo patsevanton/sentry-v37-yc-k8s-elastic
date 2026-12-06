@@ -44,7 +44,7 @@ if ! kubectl -n "${NAMESPACE}" get deploy sentry-web >/dev/null 2>&1; then
 fi
 
 # --- 1. Sentry auth token -----------------------------------------------------
-# Демо-скрипту нужны write-скоупы. В README §7 шаг с экспортёром кладёт в
+# Демо-скрипту нужны write-скоупы. В README §6 шаг с экспортёром кладёт в
 # sentry-auth-token read-only токен: на нём создание проектов падает с 403.
 # Поэтому у демо отдельный Secret — sentry-demo-token. Старый
 # sentry-auth-token читается как fallback для стендов, где он ещё write.

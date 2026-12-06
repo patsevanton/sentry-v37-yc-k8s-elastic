@@ -29,7 +29,7 @@ D, `allkeys-lru`, persistence off). Пароль чарт читает из Secr
   ```
   Отдельный Service `k8s/clickhouse-prometheus-service.yaml` публикует порт 9363: оператор Altinity не добавляет его в свои headless-сервисы, а `VMServiceScrape` ищет порт по имени.
 
-- [x] Применён `VMServiceScrape` `k8s/vmscrape-clickhouse-server.yaml` (см. §7.3 README); метрики `ClickHouseMetrics_*`, `ClickHouseProfileEvents_*`, `ClickHouseAsyncMetrics_*` поступают в VictoriaMetrics со всех реплик.
+- [x] Применён `VMServiceScrape` `k8s/vmscrape-clickhouse-server.yaml` (см. §6.3 README); метрики `ClickHouseMetrics_*`, `ClickHouseProfileEvents_*`, `ClickHouseAsyncMetrics_*` поступают в VictoriaMetrics со всех реплик.
   Осталось импортировать дашборд [ClickHouse_Queries_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/ClickHouse_Queries_dashboard.json) в Grafana.
 
 - БД `sentry` в ClickHouse создавать не нужно: `clickhouse.database` в `values_sentry.yaml.tpl` — `default`, snuba создаёт там свои таблицы сам. Если понадобится отдельная БД, её придётся создавать через `startup_scripts` (в Managed-подобной схеме оператора таблицы создаёт snuba, а не ClickHouse).

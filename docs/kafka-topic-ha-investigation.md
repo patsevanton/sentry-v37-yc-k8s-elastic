@@ -1,7 +1,7 @@
 # Investigation: ISR=1 with `replicationFactor: 3` in External Kafka
 
 > **Статус:** историческое расследование (Managed Kafka, чарт Sentry v30). Сейчас
-> Kafka — Strimzi в кластере (§4.3 README): 3 брокера, `default.replication.factor=3`,
+> Kafka — Strimzi в кластере (§3.3 README): 3 брокера, `default.replication.factor=3`,
 > `min.insync.replicas=2`, реплики раскладываются оператором. Документ оставлен
 > как объяснение проблемы на Managed Kafka.
 
