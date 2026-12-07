@@ -170,8 +170,9 @@ externalKafka:
     replicationFactor: ${external_kafka.provisioning.replicationFactor}
     numPartitions: ${external_kafka.provisioning.numPartitions}
 %{ if length(external_kafka.provisioning.topicOverrides) > 0 ~}
-    # Точечные переопределения для топиков, которым нужно больше партиций,
-    # чем дефолт (см. templatefile.tf).
+    # Точечные переопределения: больше дефолта — топикам, которые упираются в
+    # параллелизм консьюмеров, меньше — топикам с одним консьюмером
+    # (см. templatefile.tf).
     topicOverrides:
 %{ for topic, override in external_kafka.provisioning.topicOverrides ~}
       "${topic}":
