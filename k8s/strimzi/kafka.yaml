@@ -33,6 +33,15 @@ spec:
             matchLabels:
               strimzi.io/cluster: kafka-cluster
               strimzi.io/pool-name: controller
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
   storage:
     type: jbod
     volumes:
@@ -74,6 +83,15 @@ spec:
             matchLabels:
               strimzi.io/cluster: kafka-cluster
               strimzi.io/pool-name: broker
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
   storage:
     type: jbod
     volumes:
@@ -114,6 +132,11 @@ spec:
   kafka:
     version: 4.3.2
     metadataVersion: 4.3-IV0
+    # broker.rack по зоне: без него Kafka раскладывает реплики партиций
+    # случайно и может положить все три копии в одну зону. На стенде A/D/E
+    # это сводит RF=3 на нет: отказ зоны уносит все реплики партиции.
+    rack:
+      topologyKey: topology.kubernetes.io/zone
     listeners:
       # Sentry подключается по SASL_PLAINTEXT + SCRAM-SHA-512 (внутри кластера).
       - name: sasl
@@ -131,6 +154,10 @@ spec:
       default.replication.factor: 3
       min.insync.replicas: 2
       auto.create.topics.enable: true
+      # Явное число партиций для топиков, которые Sentry создаёт сам:
+      # дефолт Kafka — 1, и без этой строки новые топики получали одну
+      # партицию. Совпадает с дефолтом в templatefile.tf (6).
+      num.partitions: 6
       # Kafka — транзитный буфер перед ClickHouse, поэтому данные не нужно
       # хранить неделю (дефолт Kafka): на стенде 10 демо-клиентов шлют
       # события круглосуточно, и при дефолтном retention тома брокеров

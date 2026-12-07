@@ -3,6 +3,21 @@ user:
   email: "${user_email}"
   password: "${sentry_admin_password}"
 
+# Дефолт kubelet — 300 с: под на мёртвом узле всё это время считается живым,
+# и трафик продолжает на него идти. Явные tolerationSeconds понижают порог
+# для stateless-подов Sentry до 15 с. Чарт подставляет global.tolerations во
+# все компоненты, у которых не заданы свои.
+global:
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
+
 route:
   main:
     enabled: false

@@ -6,6 +6,18 @@
 # (k8s/priority-class.yaml) и не вытесняются нагрузкой Sentry.
 grafana:
   priorityClassName: vmks-critical
+  # Поды не должны держаться на мёртвом узле дефолтные 300 с: у Grafana
+  # зональный PVC, поэтому 60 с — порог, после которого планировщик
+  # перестаёт считать под живым.
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 60
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 60
   # Без PVC Grafana держит dashboards и настройки в emptyDir: при переезде
   # пода (например, при отказе зоны) импортированные дашборды пропадают.
   persistence:
@@ -42,6 +54,16 @@ vmcluster:
       useDefaultResources: false
       priorityClassName: vmks-critical
       replicaCount: 3
+      # 60 с: vmstorage с зональным PVC переезжает только со своей зоной.
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
       # minAvailable: 2 не даёт потерять кворум при drain.
       podDisruptionBudget:
         minAvailable: 2
@@ -81,6 +103,15 @@ vmcluster:
       # Одна реплика на зону: запрос расходится по всем vmstorage, поэтому
       # потеря зоны не рвёт Grafana и KEDA.
       replicaCount: 3
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 15
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 15
       podDisruptionBudget:
         minAvailable: 2
       topologySpreadConstraints:
@@ -113,6 +144,15 @@ vmcluster:
     vminsert:
       priorityClassName: vmks-critical
       replicaCount: 2
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 15
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 15
       podDisruptionBudget:
         minAvailable: 1
       topologySpreadConstraints:
@@ -143,6 +183,15 @@ vmagent:
   spec:
     priorityClassName: vmks-critical
     replicaCount: 2
+    tolerations:
+      - key: node.kubernetes.io/not-ready
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 15
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 15
     scrapeInterval: 20s
     podDisruptionBudget:
       minAvailable: 1
@@ -158,6 +207,15 @@ vmalert:
   spec:
     priorityClassName: vmks-critical
     replicaCount: 2
+    tolerations:
+      - key: node.kubernetes.io/not-ready
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 15
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 15
     podDisruptionBudget:
       minAvailable: 1
     resources:
@@ -172,6 +230,15 @@ alertmanager:
   spec:
     priorityClassName: vmks-critical
     replicaCount: 2
+    tolerations:
+      - key: node.kubernetes.io/not-ready
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 60
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 60
     podDisruptionBudget:
       minAvailable: 1
     # Persistence для кластерного состояния (silences, notification log).
@@ -193,6 +260,15 @@ alertmanager:
 
 kube-state-metrics:
   priorityClassName: vmks-critical
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
   resources:
     requests:
       cpu: 10m
@@ -213,6 +289,15 @@ prometheus-node-exporter:
 
 victoria-metrics-operator:
   priorityClassName: vmks-critical
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 15
   # Leader election уже включён в шаблоне чарта: активен один под, второй
   # ждёт и берёт управление при сбое.
   replicaCount: 2

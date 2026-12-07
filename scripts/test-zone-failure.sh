@@ -2,7 +2,7 @@
 # Тест отказа зоны: выводит из строя одну зону и проверяет, что стенд Sentry
 # переживает потерю. Сценарий разрушительный — только для стенда.
 #
-# Два способа отказа (`--method`):
+# Три способа отказа (`--method`):
 #   stop (по умолчанию) — остановка ВМ узла (`yc compute instance stop`).
 #     Гость гасится штатно, сокеты закрываются FIN/RST: проверяется «узел
 #     пропал», managed node group пересоздаёт ВМ.
@@ -11,6 +11,10 @@
 #     висит до таймаута, kubelet теряет apiserver, узел уходит в NotReady.
 #     Правила снимаются сами через `--drop-timeout`, поэтому восстановление
 #     идёт по таймеру, а не по возврату ВМ.
+#   nlb-disable — отключение зоны на Network Load Balancer Traefik
+#     (`yc load-balancer nlb disable-zones`). Узлы и поды живы, гаснет только
+#     доставка трафика на этом балансировщике: официальный способ учений
+#     Yandex Cloud, без остановки ВМ и без firewall-мусора.
 #
 # Что делает:
 #   1. снимает раскладку подов по зонам и состояние компонентов до отказа;
@@ -33,6 +37,7 @@
 #   ./scripts/test-zone-failure.sh --zone ru-central1-e --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-a --method nlb-disable --yes
 #
 # Переменные:
 #   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
@@ -48,10 +53,13 @@ ZONE=""
 NODE=""
 METHOD="${ZONE_METHOD:-stop}"
 DROP_TIMEOUT="${ZONE_DROP_TIMEOUT:-600}"
+NLB=""
+NLB_HOLD="${ZONE_NLB_HOLD:-180}"
 WAIT_TIMEOUT="${ZONE_WAIT_TIMEOUT:-1800}"
 POLL_INTERVAL="${ZONE_POLL_INTERVAL:-10}"
 ASSUME_YES=false
 RESTORE=true
+FORCE=false
 ARTIFACTS_ROOT="${ZONE_FAILURE_ARTIFACTS_DIR:-artifacts}"
 CH_CLUSTER="${CH_CLUSTER:-sentry-cluster}"
 PG_CLUSTER="${PG_CLUSTER:-sentry-pg-managed}"
@@ -68,10 +76,13 @@ while [[ $# -gt 0 ]]; do
     --node) NODE="${2:-}"; shift 2 ;;
     --method) METHOD="${2:-}"; shift 2 ;;
     --drop-timeout) DROP_TIMEOUT="${2:-}"; shift 2 ;;
+    --nlb) NLB="${2:-}"; shift 2 ;;
+    --nlb-hold) NLB_HOLD="${2:-}"; shift 2 ;;
     --wait-timeout) WAIT_TIMEOUT="${2:-}"; shift 2 ;;
     --poll-interval) POLL_INTERVAL="${2:-}"; shift 2 ;;
     --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
     --no-restore) RESTORE=false; shift ;;
+    --force) FORCE=true; shift ;;
     --yes) ASSUME_YES=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: неизвестный аргумент: $1" >&2; usage >&2; exit 2 ;;
@@ -95,11 +106,11 @@ need kubectl
 need jq
 need curl
 
-if [[ "${METHOD}" != "stop" && "${METHOD}" != "drop" ]]; then
-  die "неизвестный --method ${METHOD}: допустимы stop и drop"
+if [[ "${METHOD}" != "stop" && "${METHOD}" != "drop" && "${METHOD}" != "nlb-disable" ]]; then
+  die "неизвестный --method ${METHOD}: допустимы stop, drop и nlb-disable"
 fi
-# yc нужен только для stop: в режиме drop зона изолируется правилами iptables.
-if [[ "${METHOD}" == "stop" ]]; then
+# yc нужен для stop (остановка ВМ) и nlb-disable (выключение зоны на NLB).
+if [[ "${METHOD}" == "stop" || "${METHOD}" == "nlb-disable" ]]; then
   need yc
 fi
 
@@ -178,6 +189,73 @@ sentry_url() {
 SENTRY_URL_RESOLVED="$(sentry_url)"
 [[ -n "${SENTRY_URL_RESOLVED}" ]] || log "WARN: адрес Sentry не определён, HTTP-проверка будет пропущена"
 
+# --- NLB -------------------------------------------------------------------
+
+NLB_DISABLED=false
+NLB_DISABLED_UNTIL=""
+
+nlb_detect() {
+  local host ip
+  if [[ -n "${NLB}" ]]; then
+    return 0
+  fi
+  [[ -n "${SENTRY_URL_RESOLVED}" ]] ||
+    die "для --method nlb-disable нужен адрес Sentry (SENTRY_URL) или --nlb"
+  host="${SENTRY_URL_RESOLVED#http://}"
+  host="${host#https://}"
+  host="${host%%/*}"
+  ip="${host#*.}"
+  ip="${ip%%.sslip.io*}"
+  NLB="$(yc load-balancer nlb list --format json 2>/dev/null |
+    jq -r --arg ip "${ip}" '
+      .[] as $n
+      | ($n.listeners // [])[]
+      | (.external_address_spec // empty)
+      | (if type == "array" then .[] else . end)
+      | select((.address // "") == $ip)
+      | $n.id' 2>/dev/null | head -1)"
+  [[ -n "${NLB}" ]] || die "не нашёл NLB с внешним адресом ${ip}: укажите --nlb <id>"
+  log "NLB для ${ip}: ${NLB}"
+}
+
+nlb_disabled_until() {
+  yc load-balancer nlb get "${NLB}" --format json 2>/dev/null |
+    jq -r --arg zone "${ZONE}" '
+      [(.disable_zone_statuses // [])[]
+       | select((.zone_id // .zoneId // .zone) == $zone)
+       | (.disabled_until // .disabledUntil // empty)][0] // ""' 2>/dev/null || true
+}
+
+nlb_disable_zone() {
+  local minutes
+  minutes=$(( (NLB_HOLD + 59) / 60 ))
+  log "Отключаю зону ${ZONE} на NLB ${NLB} на ${minutes} мин"
+  yc load-balancer nlb disable-zones "${NLB}" --zones="${ZONE}" \
+    --duration="${minutes}m" >/dev/null 2>&1 ||
+    die "yc load-balancer nlb disable-zones завершился ошибкой"
+  NLB_DISABLED=true
+  NLB_DISABLED_UNTIL="$(nlb_disabled_until)"
+}
+
+nlb_enable_zone() {
+  [[ "${NLB_DISABLED}" == true ]] || return 0
+  log "Возвращаю зону ${ZONE} в балансировку NLB ${NLB}"
+  if yc load-balancer nlb enable-zones "${NLB}" --zones="${ZONE}" >/dev/null 2>&1; then
+    NLB_DISABLED=false
+    restore_action="nlb_enabled"
+  else
+    log "WARN: не удалось вернуть зону ${ZONE} в балансировку — верните вручную: yc load-balancer nlb enable-zones ${NLB} --zones=${ZONE}"
+    restore_action="nlb_enable_failed"
+  fi
+}
+
+# trap: зона не должна остаться выключенной ни при ошибке, ни по Ctrl-C.
+trap 'nlb_enable_zone || true' EXIT INT TERM
+
+if [[ "${METHOD}" == "nlb-disable" ]]; then
+  nlb_detect
+fi
+
 # Раскладка подов: namespace, под, узел, зона, фаза.
 pod_zone_table() {
   local nodes_json
@@ -252,6 +330,26 @@ kafka_pool_ready() {
   local pool="$1"
   kubectl -n kafka get pods -l "strimzi.io/pool-name=${pool}" -o json 2>/dev/null |
     jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length'
+}
+
+# Pending-поды не различались по причине: «планировщик ищет место после
+# отказа зоны» — норма, а «навсегда Pending из-за DoNotSchedule» — нет.
+# Классифицируем по .status.conditions[type=PodScheduled].reason.
+pending_reasons_json() {
+  local keys_json
+  keys_json="$(printf '%s\n' "${pods_before_node[@]}" 2>/dev/null | jq -R . | jq -s . 2>/dev/null || echo '[]')"
+  kubectl get pods -A -o json 2>/dev/null | jq --argjson keys "${keys_json}" '
+    [ .items[]
+      | ("\(.metadata.namespace)/\(.metadata.name)") as $key
+      | select($keys | index($key))
+      | select(.status.phase == "Pending")
+      | ([.status.conditions[]? | select(.type == "PodScheduled")][0] // {}) as $sched
+      | {
+          pod: $key,
+          node: (.spec.nodeName // ""),
+          reason: ($sched.reason // "Unknown"),
+          message: ($sched.message // "")
+        } ]' 2>/dev/null || echo '[]'
 }
 
 kafka_under_replicated() {
@@ -463,7 +561,7 @@ spread_counts() {
 }
 
 warn_spread() {
-  local namespace="$1" selector="$2" name="$3" counts
+  local namespace="$1" selector="$2" name="$3" counts zones
   counts="$(spread_counts "${namespace}" "${selector}")"
   if [[ -z "${counts}" ]]; then
     log "WARN: не удалось определить раскладку ${name}"
@@ -476,10 +574,50 @@ warn_spread() {
   fi
 }
 
-warn_spread clickhouse clickhouse.altinity.com/chi=sentry-clickhouse ClickHouse
-warn_spread clickhouse clickhouse-keeper.altinity.com/chk=clickhouse-keeper Keeper
-warn_spread kafka strimzi.io/pool-name=broker "Kafka broker"
-warn_spread kafka strimzi.io/pool-name=controller "Kafka controller"
+# Preflight-гейт: на топологии не 1/1/1 тест бессмысленен. Отказ зоны с
+# двумя подами ClickHouse/Keeper/Kafka роняет кворум, и отчёт покажет «стенд
+# не пережил», хотя проверялась не та раскладка. Поэтому по умолчанию
+# прогон останавливается до каких-либо действий, а --force оставляет только
+# WARN для осознанных экспериментов.
+SPREAD_FAILURES=()
+check_spread() {
+  local namespace="$1" selector="$2" name="$3" counts zones total
+  counts="$(spread_counts "${namespace}" "${selector}")"
+  if [[ -z "${counts}" ]]; then
+    SPREAD_FAILURES+=("${name}: не удалось определить раскладку")
+    return 0
+  fi
+  if grep -Eq '=[2-9]|=[1-9][0-9]' <<<"${counts}"; then
+    SPREAD_FAILURES+=("${name}: не 1/1/1 (${counts})")
+    return 0
+  fi
+  if grep -Eq '(^| )\?=' <<<"${counts}"; then
+    SPREAD_FAILURES+=("${name}: есть под без зоны (${counts})")
+    return 0
+  fi
+  zones="$(tr ' ' '\n' <<<"${counts}" | sed -n 's/^\([^=]*\)=1$/\1/p' | sort -u)"
+  total="$(grep -c . <<<"${zones}")"
+  if [[ "${total}" -ne 3 ]]; then
+    SPREAD_FAILURES+=("${name}: поды в ${total} зонах, а не в трёх (${counts})")
+    return 0
+  fi
+  log "${name} по зонам: ${counts}"
+}
+
+check_spread clickhouse clickhouse.altinity.com/chi=sentry-clickhouse ClickHouse
+check_spread clickhouse clickhouse-keeper.altinity.com/chk=clickhouse-keeper Keeper
+check_spread kafka strimzi.io/pool-name=broker "Kafka broker"
+check_spread kafka strimzi.io/pool-name=controller "Kafka controller"
+check_spread vmks app.kubernetes.io/name=vmstorage "VMCluster vmstorage"
+
+if [[ ${#SPREAD_FAILURES[@]} -gt 0 ]]; then
+  printf 'Preflight: раскладка не 1/1/1:\n' >&2
+  printf '  - %s\n' "${SPREAD_FAILURES[@]}" >&2
+  if [[ "${FORCE}" != true ]]; then
+    die "отказ зоны на такой топологии проверяет не то. Исправьте раскладку или запустите с --force"
+  fi
+  log "WARN: --force: продолжаю на топологии не 1/1/1"
+fi
 
 if [[ "${ASSUME_YES}" != true ]]; then
   if [[ "${METHOD}" == "stop" ]]; then
@@ -489,6 +627,14 @@ if [[ "${ASSUME_YES}" != true ]]; then
   ВМ:    ${instance_id}
 
 Поды этой зоны потеряют узел. Возврат узла делает managed node group.
+EOF
+  elif [[ "${METHOD}" == "nlb-disable" ]]; then
+    cat >&2 <<EOF
+Зона ${ZONE} будет выключена на NLB ${NLB} на ${NLB_HOLD} с:
+  yc load-balancer nlb disable-zones ${NLB} --zones=${ZONE}
+
+Узлы и поды остаются живы — гаснет только доставка внешнего трафика на этом
+балансировщике. Зона вернётся в балансировку по trap и в конце прогона.
 EOF
   else
     cat >&2 <<EOF
@@ -541,8 +687,12 @@ nodes_in_zone_before="$(zone_ready_nodes)"
 # В режиме stop это один узел, в режиме drop — все узлы зоны.
 if [[ "${METHOD}" == "stop" ]]; then
   pods_source_nodes=("${NODE}")
-else
+elif [[ "${METHOD}" == "drop" ]]; then
   pods_source_nodes=("${zone_nodes[@]}")
+else
+  # nlb-disable не трогает узлы: поды зоны остаются Running, проверять
+  # «вернулись ли они» нечего.
+  pods_source_nodes=()
 fi
 mapfile -t pods_before_node < <(
   for source_node in "${pods_source_nodes[@]}"; do
@@ -597,14 +747,19 @@ cleanup_zone_drop() {
 
 # --- отказ ------------------------------------------------------------------
 
-# В режиме drop зона изолируется на всё время DROP_TIMEOUT, поэтому общий
-# таймаут ожидания должен быть заведомо больше.
+# В режимах drop и nlb-disable зона изолируется на заданное время, поэтому
+# общий таймаут ожидания должен быть заведомо больше.
 if [[ "${METHOD}" == "drop" && "${WAIT_TIMEOUT}" -le "${DROP_TIMEOUT}" ]]; then
   WAIT_TIMEOUT=$(( DROP_TIMEOUT + 600 ))
   log "WAIT_TIMEOUT поднят до ${WAIT_TIMEOUT} с: изоляция держится ${DROP_TIMEOUT} с"
 fi
+if [[ "${METHOD}" == "nlb-disable" && "${WAIT_TIMEOUT}" -le "${NLB_HOLD}" ]]; then
+  WAIT_TIMEOUT=$(( NLB_HOLD + 600 ))
+  log "WAIT_TIMEOUT поднят до ${WAIT_TIMEOUT} с: зона выключена на ${NLB_HOLD} с"
+fi
 
 t_isolated="$(elapsed)"
+nlb_deadline=0
 if [[ "${METHOD}" == "stop" ]]; then
   log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
   yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
@@ -612,6 +767,9 @@ if [[ "${METHOD}" == "stop" ]]; then
 
   log "Увожу мастер PostgreSQL и Valkey из зоны ${ZONE}"
   failover_db_masters
+elif [[ "${METHOD}" == "nlb-disable" ]]; then
+  nlb_disable_zone
+  nlb_deadline=$(( $(date +%s) + NLB_HOLD ))
 else
   log "Изолирую зону ${ZONE} через iptables DROP на ${DROP_TIMEOUT} с (узлы: ${zone_nodes[*]})"
   apply_zone_drop
@@ -639,6 +797,18 @@ deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
 while [[ $(date +%s) -lt ${deadline} ]]; do
   now="$(elapsed)"
 
+  # nlb-disable: узлы и поды живы, поэтому «восстановления» нет — держим
+  # зону выключенной NLB_HOLD секунд и возвращаем в балансировку.
+  if [[ "${METHOD}" == "nlb-disable" && "${nlb_deadline}" -gt 0 &&
+        $(date +%s) -ge ${nlb_deadline} ]]; then
+    nlb_enable_zone
+    nlb_deadline=0
+    t_node_ready="${t_node_ready:-${now}}"
+    t_pods_running="${t_pods_running:-${now}}"
+    [[ -n "${t_sentry_fail}" ]] ||
+      log "Внешний адрес не терялся, пока зона была выключена на NLB"
+  fi
+
   zone_ready="$(zone_ready_nodes)"
   node_state="$(node_ready_state)"
   if [[ "${node_state}" != "True" && -z "${t_notready}" ]]; then
@@ -657,7 +827,8 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   if [[ "${code}" != "200" && "${code}" != "301" && "${code}" != "302" && -z "${t_sentry_fail}" && "${code}" != "skip" ]]; then
     t_sentry_fail="${now}"
   fi
-  if sentry_ok && [[ -z "${t_sentry_ok}" && -n "${t_notready}" ]]; then
+  if sentry_ok && [[ -z "${t_sentry_ok}" ]] &&
+     { [[ -n "${t_notready}" ]] || [[ "${METHOD}" == "nlb-disable" ]]; }; then
     t_sentry_ok="${now}"
   fi
 
@@ -713,8 +884,14 @@ done
 # Если группа узлов не пересоздала ВМ, возвращаем её сами: иначе стенд
 # останется без зоны до ручного вмешательства. В режиме drop ВМ не трогается —
 # узел возвращается сам, когда таймер контейнера снимает правила DROP.
+pre_restore_action="${restore_action:-}"
 restore_action="none"
-if [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
+if [[ "${METHOD}" == "nlb-disable" ]]; then
+  if [[ "${NLB_DISABLED}" == true ]]; then
+    nlb_enable_zone
+  fi
+  restore_action="${pre_restore_action:-nlb_enabled}"
+elif [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
   if [[ "${METHOD}" == "drop" ]]; then
     log "Жду, пока таймер изоляции (${DROP_TIMEOUT} с) снимет DROP и узел вернётся"
     restore_action="drop_timeout"
@@ -764,6 +941,13 @@ ur_after="$(kafka_under_replicated || true)"
 keeper_after="$(keeper_ok && echo ok || echo fail)"
 sentry_ok_after=false
 sentry_ok && sentry_ok_after=true
+pending_reasons="$(pending_reasons_json)"
+pending_count="$(jq 'length' <<<"${pending_reasons}" 2>/dev/null || echo 0)"
+if [[ "${pending_count:-0}" -gt 0 && -n "${t_node_ready}" ]]; then
+  log "WARN: после возврата узла остались Pending-поды (${pending_count}); причины — в отчёте"
+fi
+pending_md="$(jq -r '.[] | "| `\(.pod)` | \(.reason) | \(.message | gsub("\\|"; "/")) |"' <<<"${pending_reasons}" 2>/dev/null || true)"
+[[ -n "${pending_md}" ]] || pending_md="| — | — | — |"
 finished_at="$(date -u +%FT%TZ)"
 duration="$(elapsed)"
 
@@ -782,8 +966,14 @@ cat >"${REPORT_JSON}" <<EOF
     "wait_timeout_s": ${WAIT_TIMEOUT},
     "restore_action": "${restore_action}",
     "sentry_baseline_ok": ${SENTRY_BASELINE_OK},
-    "restore_waited": ${RESTORE}
+    "restore_waited": ${RESTORE},
+    "nlb": {
+      "id": "${NLB}",
+      "hold_s": ${NLB_HOLD},
+      "disabled_until": "${NLB_DISABLED_UNTIL}"
+    }
   },
+  "pending_reasons": ${pending_reasons},
   "timings_s": {
     "not_ready": ${t_notready:-null},
     "instance_stopped": ${t_stopped:-null},
@@ -828,7 +1018,7 @@ cat >"${REPORT_MD}" <<EOF
 # Тест отказа зоны ${ZONE}
 
 - Начало: ${STARTED_AT}, конец: ${finished_at}
-- Способ отказа: $([[ "${METHOD}" == "drop" ]] && echo "iptables DROP на ${DROP_TIMEOUT} с" || echo 'остановка ВМ узла')
+- Способ отказа: $([[ "${METHOD}" == "drop" ]] && echo "iptables DROP на ${DROP_TIMEOUT} с" || { [[ "${METHOD}" == "nlb-disable" ]] && echo "зона выключена на NLB ${NLB} на ${NLB_HOLD} с (disabled_until: ${NLB_DISABLED_UNTIL:-n/a})" || echo 'остановка ВМ узла'; })
 - Узлы зоны: ${zone_nodes[*]}
 - Узел замера: \`${NODE}\`${instance_id:+, ВМ: \`${instance_id}\`}
 - Узлы зоны после: ${node_names_after:-нет}
@@ -868,6 +1058,17 @@ cat >"${REPORT_MD}" <<EOF
 | Valkey (хост=зона/роль/состояние) | $(fmt "${redis_before:-n/a}") | $(fmt "${redis_after:-n/a}") |
 
 Сырые снимки состояния — в [snapshot.log](snapshot.log).
+
+## Pending-поды после возврата узла
+
+Поды, которые были на отключаемых узлах, но остались в \`Pending\`. Причина
+берётся из \`.status.conditions[type=PodScheduled].reason\`: \`Unschedulable\`
+с topology spread / anti-affinity / нехваткой ресурсов означает, что стенд
+сам не восстановится, а ожидание планировщика — нормальный переезд.
+
+| Под | Причина | Сообщение |
+|---|---|---|
+${pending_md}
 
 ## Вывод
 
