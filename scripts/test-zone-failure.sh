@@ -24,7 +24,8 @@
 #   4. ждёт `NotReady`, замеряет недоступность Sentry по HTTP, число живых
 #      реплик ClickHouse, кворум Keeper и готовых брокеров Kafka;
 #   5. ждёт восстановления (stop — узел возвращает managed node group;
-#      drop — таймер снимает DROP, дальше узел возвращается сам);
+#      drop — таймер снимает DROP, дальше узел возвращается сам), а затем —
+#      стабилизации данных: ClickHouse 3/3, Kafka без under-replicated;
 #   6. пишет report.md и report.json в artifacts/zone-failure-<время>/.
 #
 # Ни один режим не делает drain: поды не вытесняются, а теряют узел.
@@ -45,6 +46,8 @@
 #   PG_CLUSTER          — имя кластера Managed PostgreSQL (по умолчанию sentry-pg-managed)
 #   REDIS_CLUSTER       — имя кластера Managed Valkey (по умолчанию sentry-redis-managed)
 #   ZONE_POLL_INTERVAL  — шаг опроса в секундах (по умолчанию 10)
+#   ZONE_STABILIZE_TIMEOUT — сколько ждать стабилизации данных после возврата
+#                          узла (по умолчанию 300)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -57,6 +60,7 @@ NLB=""
 NLB_HOLD="${ZONE_NLB_HOLD:-180}"
 WAIT_TIMEOUT="${ZONE_WAIT_TIMEOUT:-1800}"
 POLL_INTERVAL="${ZONE_POLL_INTERVAL:-10}"
+STABILIZE_TIMEOUT="${ZONE_STABILIZE_TIMEOUT:-300}"
 ASSUME_YES=false
 RESTORE=true
 FORCE=false
@@ -210,7 +214,9 @@ nlb_detect() {
     jq -r --arg ip "${ip}" '
       .[] as $n
       | ($n.listeners // [])[]
-      | (.external_address_spec // empty)
+      # В ответе API адрес лежит в listener.address; в некоторых версиях
+      # yc — в listener.external_address_spec (объект или массив).
+      | (if has("external_address_spec") then .external_address_spec else . end)
       | (if type == "array" then .[] else . end)
       | select((.address // "") == $ip)
       | $n.id' 2>/dev/null | head -1)"
@@ -237,16 +243,42 @@ nlb_disable_zone() {
   NLB_DISABLED_UNTIL="$(nlb_disabled_until)"
 }
 
+# Сколько зон с этим id сейчас в disable_zone_statuses: 0 — зона в балансировке.
+nlb_zone_disabled() {
+  yc load-balancer nlb get "${NLB}" --format json 2>/dev/null |
+    jq -r --arg zone "${ZONE}" '
+      [(.disable_zone_statuses // [])
+       | .[]
+       | select((.zone_id // .zoneId // .zone) == $zone)] | length' 2>/dev/null || echo "?"
+}
+
 nlb_enable_zone() {
   [[ "${NLB_DISABLED}" == true ]] || return 0
   log "Возвращаю зону ${ZONE} в балансировку NLB ${NLB}"
-  if yc load-balancer nlb enable-zones "${NLB}" --zones="${ZONE}" >/dev/null 2>&1; then
-    NLB_DISABLED=false
-    restore_action="nlb_enabled"
-  else
-    log "WARN: не удалось вернуть зону ${ZONE} в балансировку — верните вручную: yc load-balancer nlb enable-zones ${NLB} --zones=${ZONE}"
-    restore_action="nlb_enable_failed"
-  fi
+  local attempt disabled
+  for attempt in 1 2 3; do
+    if yc load-balancer nlb enable-zones "${NLB}" --zones="${ZONE}" >/dev/null 2>&1; then
+      NLB_DISABLED=false
+      restore_action="nlb_enabled"
+      return 0
+    fi
+    # YC ограничивает изменение зон NLB одним вызовом в две минуты. Если
+    # enable-zones не прошёл, но зона уже не в disable_zone_statuses, она
+    # вернулась сама по --duration — это успех, а не ошибка восстановления.
+    disabled="$(nlb_zone_disabled)"
+    if [[ "${disabled}" == "0" ]]; then
+      log "Зона уже в балансировке (истёк --duration или запрос применился)"
+      NLB_DISABLED=false
+      restore_action="nlb_enabled"
+      return 0
+    fi
+    if [[ "${attempt}" -lt 3 ]]; then
+      log "WARN: enable-zones не прошёл (зон в блокировке: ${disabled}), повтор через 130 с — лимит одно изменение зон в две минуты"
+      sleep 130
+    fi
+  done
+  log "WARN: не удалось вернуть зону ${ZONE} в балансировку — верните вручную: yc load-balancer nlb enable-zones ${NLB} --zones=${ZONE}"
+  restore_action="nlb_enable_failed"
 }
 
 # trap: зона не должна остаться выключенной ни при ошибке, ни по Ctrl-C.
@@ -784,7 +816,10 @@ t_pods_running=""
 t_sentry_ok=""
 t_kafka_degraded=""
 t_kafka_ok=""
+t_urfz_positive=""
 t_urfz_zero=""
+t_data_stabilized=""
+ur_peak=0
 
 # В режиме drop мастер managed-БД не трогается: iptables на узлах кластера
 # хосты managed-сервиса не задевает.
@@ -860,7 +895,16 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   fi
 
   ur="$(kafka_under_replicated || true)"
-  if [[ -n "${ur}" && "${ur}" == "0" && -z "${t_urfz_zero}" ]]; then
+  # UR=0 фиксируем только после того, как видели UR>0: на первых опросах
+  # брокер ещё не заметил потерю реплики и отдаёт 0, и отчёт показывал
+  # «восстановилось через 30 с» вместо реального догона ISR.
+  if [[ -n "${ur}" && "${ur}" -gt 0 ]]; then
+    t_urfz_positive="${t_urfz_positive:-${now}}"
+    if (( ur > ur_peak )); then
+      ur_peak="${ur}"
+    fi
+  fi
+  if [[ -n "${ur}" && "${ur}" == "0" && -n "${t_urfz_positive}" && -z "${t_urfz_zero}" ]]; then
     t_urfz_zero="${now}"
   fi
 
@@ -918,6 +962,40 @@ elif [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
     fi
     sleep "${POLL_INTERVAL}"
   done
+fi
+
+# После возврата узла данные ещё догоняют: рестартнувшая реплика ClickHouse
+# не Ready, Kafka пересчитывает ISR. Снимок «после» сразу после Ready-узла
+# показывал переходное состояние (2 живые реплики, UR>0) и выглядел как
+# непережитый отказ. Ждём стабилизации с ограничением по времени.
+if [[ -n "${t_node_ready}" ]]; then
+  log "Жду стабилизации данных: ClickHouse 3/3, Kafka UR=0 (до ${STABILIZE_TIMEOUT} с)"
+  stabilize_deadline=$(( $(date +%s) + STABILIZE_TIMEOUT ))
+  ch_now=""
+  ur_now=""
+  brokers_now=""
+  while [[ $(date +%s) -lt ${stabilize_deadline} ]]; do
+    ch_now="$(ch_alive_replicas || true)"
+    ur_now="$(kafka_under_replicated || true)"
+    brokers_now="$(kafka_pool_ready broker || true)"
+    if [[ -n "${ur_now}" && "${ur_now}" -gt "${ur_peak}" ]]; then
+      ur_peak="${ur_now}"
+    fi
+    if [[ "${ch_now:-0}" -ge 3 && "${ur_now:-1}" == "0" && "${brokers_now:-0}" -ge 2 ]]; then
+      t_data_stabilized="$(elapsed)"
+      # В nlb-disable данные не деградируют: не пишем «UR вернулся к нулю»,
+      # если under-replicated вообще не поднимались.
+      if [[ -n "${t_urfz_positive}" ]]; then
+        t_urfz_zero="${t_urfz_zero:-${t_data_stabilized}}"
+      fi
+      log "Данные стабилизировались: ClickHouse ${ch_now}/3, Kafka UR=0, брокеров ${brokers_now}"
+      break
+    fi
+    sleep "${POLL_INTERVAL}"
+  done
+  if [[ -z "${t_data_stabilized}" ]]; then
+    log "WARN: за ${STABILIZE_TIMEOUT} с данные не стабилизировались (ClickHouse ${ch_now:-?}/3, Kafka UR=${ur_now:-?}); в отчёте будет переходное состояние"
+  fi
 fi
 
 # Снимаем метки и DaemonSet сразу: в режиме drop к этому моменту таймер уже
@@ -986,6 +1064,7 @@ cat >"${REPORT_JSON}" <<EOF
     "kafka_brokers_below_2": ${t_kafka_degraded:-null},
     "kafka_two_brokers": ${t_kafka_ok:-null},
     "kafka_under_replicated_zero": ${t_urfz_zero:-null},
+    "data_stabilized": ${t_data_stabilized:-null},
     "duration": ${duration}
   },
   "before": {
@@ -1004,6 +1083,7 @@ cat >"${REPORT_JSON}" <<EOF
     "kafka_brokers_ready": ${brokers_after:-null},
     "kafka_controllers_ready": ${controllers_after:-null},
     "kafka_under_replicated": "${ur_after:-n/a}",
+    "kafka_under_replicated_peak": ${ur_peak},
     "keeper_quorum": "${keeper_after}",
     "pods_running_in_zone": ${zone_running_after}
   }
@@ -1041,6 +1121,7 @@ cat >"${REPORT_MD}" <<EOF
 | Готовых брокеров Kafka меньше двух | $(fmt "${t_kafka_degraded}") |
 | Два брокера Kafka готовы снова | $(fmt "${t_kafka_ok}") |
 | Under-replicated partitions = 0 | $(fmt "${t_urfz_zero}") |
+| ClickHouse 3/3 и Kafka UR=0 | $(fmt "${t_data_stabilized}") |
 | Полное восстановление | ${duration} |
 
 ## Состояние
@@ -1052,6 +1133,7 @@ cat >"${REPORT_MD}" <<EOF
 | Брокеров Kafka Ready | $(fmt "${brokers_before}") | $(fmt "${brokers_after}") |
 | Контроллеров Kafka Ready | — | $(fmt "${controllers_after}") |
 | Under-replicated partitions | — | $(fmt "${ur_after}") |
+| Under-replicated partitions (пик за прогон) | — | ${ur_peak} |
 | Подов зоны Running | ${pods_in_zone_before} | ${zone_running_after} |
 | Sentry HTTP | — | ${code_after} |
 | PostgreSQL (хост=зона/роль/состояние) | $(fmt "${pg_before:-n/a}") | $(fmt "${pg_after:-n/a}") |
@@ -1073,7 +1155,11 @@ ${pending_md}
 ## Вывод
 
 $(if [[ -n "${t_pods_running}" && "${sentry_ok_after}" == true ]]; then
-  echo "Стенд пережил потерю зоны: узел вернулся, поды зоны снова Running, Sentry отвечает. Подробности о том, что именно деградировало в окне отказа, — в snapshot.log."
+  if [[ -n "${t_data_stabilized}" ]]; then
+    echo "Стенд пережил потерю зоны: узел вернулся, поды зоны снова Running, Sentry отвечает, данные догнались (ClickHouse 3/3, Kafka UR=0). Подробности о том, что именно деградировало в окне отказа, — в snapshot.log."
+  else
+    echo "Стенд пережил потерю зоны: узел вернулся, поды зоны снова Running, Sentry отвечает. Данные за ${STABILIZE_TIMEOUT} с не стабилизировались — проверьте snapshot.log."
+  fi
 else
   echo "Полного восстановления за ${WAIT_TIMEOUT} с не зафиксировано: проверьте snapshot.log и состояние узла ${NODE}."
 fi)
