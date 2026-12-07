@@ -140,12 +140,13 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   version     = "1.35"
 
   # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
-  # Узел того же профиля, что в A и D: при 8 vCPU / 32 GiB зона E была
-  # структурным перекосом — на ней живут брокер Kafka, реплика ClickHouse,
-  # Keeper и часть консьюмеров. Autoscale тоже 1–3, как в A и D; старт с
-  # одного узла, второй и третий добавляет cluster autoscaler под повисшие
-  # поды. Под это нужны квоты зоны E: 48 vCPU, 192 GiB RAM и ~400 GiB SSD
-  # (три узла по 50 GiB плюс тома Kafka, ClickHouse и Keeper).
+  # Узел того же профиля, что в A и D: 16 vCPU / 64 GiB. Autoscale 1–3 узла,
+  # как в A и D: на зоне живут брокер Kafka, реплика ClickHouse, Keeper и
+  # часть консьюмеров, и при потере зоны A или D ей нужно куда-то принять
+  # поды. Три узла — это 48 vCPU, а квота зоны E в облаке сейчас 32
+  # (запрос на 48 отправлен в quota-manager). Пока квоту не поднимут, третий
+  # узел не создастся и поды останутся Pending — это ловит
+  # scripts/check-quotas.sh до apply.
   scale_policy {
     auto_scale {
       min     = 1
@@ -223,6 +224,23 @@ resource "helm_release" "traefik" {
         # узел.
         replicas = 2
       }
+      # 15 с вместо дефолтных 300: иначе под на мёртвом узле пять минут
+      # считается живым. С externalTrafficPolicy Local трафик уже не идёт на
+      # этот узел, но под должен переехать, чтобы зона снова участвовала.
+      tolerations = [
+        {
+          key               = "node.kubernetes.io/not-ready"
+          operator          = "Exists"
+          effect            = "NoExecute"
+          tolerationSeconds = 15
+        },
+        {
+          key               = "node.kubernetes.io/unreachable"
+          operator          = "Exists"
+          effect            = "NoExecute"
+          tolerationSeconds = 15
+        },
+      ]
       topologySpreadConstraints = [
         {
           maxSkew           = 1
@@ -244,6 +262,33 @@ resource "helm_release" "traefik" {
         spec = {
           type           = "LoadBalancer"
           loadBalancerIP = local.ingress_public_ip
+          # Local, а не Cluster: TCP-проверка NLB тогда отвечает сам Traefik,
+          # а не kube-proxy на любом узле. Узел без пода Traefik выпадает из
+          # балансировки, и трафик не ходит через мёртвую зону «транзитом».
+          externalTrafficPolicy = "Local"
+        }
+        # Параметры проверки заданы явно: дефолты CCM не видны в манифесте,
+        # а бюджет обнаружения отказа зоны считается как
+        # interval × unhealthy-threshold = 2 × 3 = 6 с (см. README §10).
+        #
+        # interval 2s — компромисс: узел выпадает из балансировки за секунды,
+        # а не за десятки секунд, но проверок остаётся немного — по одной на
+        # узел раз в 2 с. Скорость обнаружения задаёт именно интервал, пороги
+        # только умножают его.
+        # timeout 1s — меньше интервала, иначе проверки накладываются друг на
+        # друга; при этом запас огромный: TCP-хендшейк до пода Traefik на том
+        # же узле занимает миллисекунды.
+        # unhealthy 3 — 3 × 2 = 6 с до вывода узла: одна потерянная проверка
+        # (пауза GC, мигание сети) не должна выкидывать живой узел, а 6 с
+        # укладываются в бюджет, который меряет scripts/test-zone-failure.sh.
+        # healthy 2 — 2 × 2 = 4 с до возврата: ёмкость после рестарта пода или
+        # узла возвращается быстрее, чем узел выводится. Порог 2, а не 1, чтобы
+        # не вернуть узел по одной случайно удачной проверке.
+        annotations = {
+          "yandex.cloud/load-balancer-healthcheck-interval"            = "2s"
+          "yandex.cloud/load-balancer-healthcheck-timeout"             = "1s"
+          "yandex.cloud/load-balancer-healthcheck-unhealthy-threshold" = "3"
+          "yandex.cloud/load-balancer-healthcheck-healthy-threshold"   = "2"
         }
       }
       # JSON-логи доступа: те же поля

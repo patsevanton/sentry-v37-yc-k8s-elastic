@@ -71,6 +71,35 @@ locals {
         # --synchronize-commit-log-topic, но лучше объявить явно.
         "snuba-commit-log"              = { partitions = 24 }
         "snuba-transactions-commit-log" = { partitions = 12 }
+
+        # Обратная сторона: топики, которые читает один консьюмер и которые не
+        # участвуют в масштабировании. Шесть партиций им не нужны — это лишние
+        # сегменты и файловые дескрипторы на всех брокерах. Две партиции —
+        # запас на перезапуск и второй под, у DLQ и `cdc` хватает одной.
+        # Сохранность от этого не страдает: копий по-прежнему
+        # replicationFactor = 3, число партиций влияет только на параллелизм.
+        #
+        # Уменьшать партиции у уже созданного топика нельзя: Kafka не умеет
+        # урезать партиции, а topicctl apply на таком расхождении падает с
+        # ErrFewerPartitions — специально, чтобы не пересоздавать топик с
+        # потерей данных. Значения ниже действуют на новом стенде; на уже
+        # собранном у топика останется прежнее число партиций, и это ожидаемо.
+        "outcomes"                             = { partitions = 2 }
+        "outcomes-dlq"                         = { partitions = 1 }
+        "outcomes-billing"                     = { partitions = 2 }
+        "outcomes-billing-dlq"                 = { partitions = 1 }
+        "cdc"                                  = { partitions = 1 }
+        "snuba-queries"                        = { partitions = 2 }
+        "scheduled-subscriptions-events"       = { partitions = 1 }
+        "scheduled-subscriptions-transactions" = { partitions = 1 }
+        "scheduled-subscriptions-metrics"      = { partitions = 1 }
+        "events-subscription-results"          = { partitions = 2 }
+        "transactions-subscription-results"    = { partitions = 2 }
+        "metrics-subscription-results"         = { partitions = 1 }
+        "generic-metrics-subscription-results" = { partitions = 1 }
+        "group-attributes"                     = { partitions = 2 }
+        "ingest-attachments"                   = { partitions = 2 }
+        "ingest-attachments-dlq"               = { partitions = 1 }
       }
     }
   }

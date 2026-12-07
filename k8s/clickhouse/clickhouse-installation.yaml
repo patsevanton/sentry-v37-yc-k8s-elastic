@@ -59,6 +59,18 @@ spec:
           # ScheduleAnyway на практике давал раскладку 2/1/0.
           # Уже запущенные поды не переезжают — раскладка действует при
           # планировании, поэтому проверяется после пересоздания подов.
+          # 60 с, а не дефолтные 300: реплика с зональным PVC всё равно
+          # вернётся только со своей зоной, но за это время две живые
+          # реплики успевают перестать считать её участником записи.
+          tolerations:
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 60
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 60
           topologySpreadConstraints:
             - maxSkew: 1
               topologyKey: topology.kubernetes.io/zone

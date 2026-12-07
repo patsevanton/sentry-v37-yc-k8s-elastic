@@ -24,6 +24,17 @@ spec:
           # одной зоны оставляет два голоса, а не один: при 2/1/0 отказ зоны
           # с двумя подами останавливает кворум и ClickHouse теряет запись
           # координации реплик.
+          # 60 с: Keeper с зональным PVC переезжает только со своей зоной,
+          # но под на мёртвом узле не должен держаться дефолтные 300 с.
+          tolerations:
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 60
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 60
           topologySpreadConstraints:
             - maxSkew: 1
               topologyKey: topology.kubernetes.io/zone
