@@ -140,17 +140,19 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   version     = "1.35"
 
   # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
-  # Узел того же профиля, что в A и D: 16 vCPU / 64 GiB. Autoscale 1–3 узла,
-  # как в A и D: на зоне живут брокер Kafka, реплика ClickHouse, Keeper и
-  # часть консьюмеров, и при потере зоны A или D ей нужно куда-то принять
-  # поды. Три узла — это 48 vCPU, а квота зоны E в облаке сейчас 32
-  # (запрос на 48 отправлен в quota-manager). Пока квоту не поднимут, третий
-  # узел не создастся и поды останутся Pending — это ловит
-  # scripts/check-quotas.sh до apply.
+  # Узел того же профиля, что в A и D: 16 vCPU / 64 GiB.
+  #
+  # max = 2, а не 3: фактическая квота зоны E — 32 vCPU
+  # (compute.instanceCores.count.ru-central1-e), три узла по 16 vCPU в неё не
+  # помещаются. С max = 3 cluster autoscaler пытается создать третий узел,
+  # получает quota exceeded и оставляет поды Pending, а
+  # scripts/check-quotas.sh вообще не даёт начать apply. Пока квоту не
+  # поднимут до 48, в E живут два узла; после поднятия вернуть max = 3, чтобы
+  # зона могла принять поды отказавшей A или D.
   scale_policy {
     auto_scale {
       min     = 1
-      max     = 3
+      max     = 2
       initial = 1
     }
   }
