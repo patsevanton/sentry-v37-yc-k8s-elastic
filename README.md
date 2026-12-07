@@ -24,7 +24,7 @@
 Как размещены ресурсы стенда:
 
 - Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 1–3 узла в каждой зоне: старт 2 в A и D, 1 в E, дальше узлы добавляет cluster autoscaler под повисшие поды. Узлы preemptible.
-- Бюджет дисков и квоты. Фактические квоты облака `ru-cloud`: `compute.instanceCores` — 96 vCPU в A и D, **32 vCPU в E**; память — 256 GiB в A и D, 208 GiB в E; `compute.ssdDisks.size` — 400 GiB в A, 340 GiB в D, 400 GiB в E. На зону приходятся диски узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB), Keeper (10 GiB) и мониторинга (vmstorage 10 GiB, vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB). Поэтому в E `max` узлов — 2, а не 3: третий узел по 16 vCPU в квоту 32 vCPU не влезает и остался бы `Pending` вместе с подами. Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU и 16 GiB на зону. Отдельно считайте `mdb.cpu.count`: Postgres `s2.small` (3 × 4 vCPU) плюс Valkey `hm3-c4-m16` (3 × 4 vCPU) — это 24 vCPU при квоте облака 20, и `terraform apply` падает на создании Valkey уже после Kubernetes и Postgres. Обе проверки — в [scripts/check-quotas.sh](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/scripts/check-quotas.sh), запускайте до `apply`.
+- Бюджет дисков и квоты. Фактические квоты облака `ru-cloud`: `compute.instanceCores` — 96 vCPU в A и D, **32 vCPU в E** (запрошено 48 — под три узла по 16 vCPU); память — 256 GiB в A и D, 208 GiB в E; `compute.ssdDisks.size` — 400 GiB в A, 340 GiB в D, 400 GiB в E. На зону приходятся диски узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB), Keeper (10 GiB) и мониторинга (vmstorage 10 GiB, vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB). `max` узлов во всех зонах — 3, но в E третий узел встанет только после увеличения квоты с 32 до 48 vCPU: до этого autoscaler упрётся в квоту, а поды останутся `Pending`. Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU и 16 GiB на зону. Отдельно считайте `mdb.cpu.count`: Postgres `s2.small` (3 × 4 vCPU) плюс Valkey `hm3-c4-m16` (3 × 4 vCPU) — это 24 vCPU при квоте облака 20, и `terraform apply` падает на создании Valkey уже после Kubernetes и Postgres. Обе проверки — в [scripts/check-quotas.sh](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/scripts/check-quotas.sh), запускайте до `apply`.
 - Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator), Grafana, vmstorage, vmselect и Alertmanager, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
 - Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), три хоста в A, D и E: мастер и две реплики.
 - Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), три хоста в A, D и E: мастер и две реплики.
@@ -1362,13 +1362,13 @@ yc quota-manager quota-limit list --resource-id <cloud-id> \
 |---|---|---|---|---|---|
 | `ru-central1-a` | 96 | 256 GiB | 400 GiB | 3 × 16 = 48 | 48 |
 | `ru-central1-d` | 96 | 256 GiB | 340 GiB | 3 × 16 = 48 | 48 |
-| `ru-central1-e` | 32 | 208 GiB | 400 GiB | 2 × 16 = 32 | 0 |
+| `ru-central1-e` | 32 (запрошено 48) | 208 GiB | 400 GiB | 3 × 16 = 48 | 0 при квоте 48 |
 
 Вывод: при потере зоны A или D две оставшиеся зоны подхватывают нагрузку
-только частично — в E запаса нет (32 vCPU заняты двумя узлами), а в живой
-A/D остаётся 48 vCPU сверх текущих трёх узлов, тогда как отказавшая зона несёт
-до 48. Полный переезд трёх зон в две текущие квоты не помещается; для этого
-нужен запас в E (поднять квоту до 48 vCPU и вернуть `max = 3` в
-`k8s-node-group-e`) или уменьшение профиля узлов. «Переключаться» при потере
-региона сейчас некуда — это зафиксировано, чтобы не выяснялось в момент
-аварии.
+только частично — в E запаса нет (48 vCPU уходят на три узла после увеличения
+квоты), а в живой A/D остаётся 48 vCPU сверх текущих трёх узлов, тогда как
+отказавшая зона несёт до 48. Полный переезд трёх зон в две текущие квоты не
+помещается; для этого нужен запас в E — квота поднимается с 32 до 48 vCPU
+(запрос в quota-manager), и только после этого `max = 3` в `k8s-node-group-e`
+начнёт работать. «Переключаться» при потере региона сейчас некуда — это
+зафиксировано, чтобы не выяснялось в момент аварии.
