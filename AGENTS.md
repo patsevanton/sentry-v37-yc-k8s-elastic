@@ -161,9 +161,10 @@
   `topologySpreadConstraints` (`DoNotSchedule`), см. §10 README и
   `scripts/test-zone-failure.sh`.
 - Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
-  1–3 узла в A и D, 1–2 в E (старт 2 в A/D и 1 в E). Квоты A/D — 96 vCPU и
-  256 GiB, E — 32 vCPU и 208 GiB, поэтому третий узел в E не помещается.
-  Узлы preemptible;
+  3–4 узла в A и D (старт 4) и 2 в E. Квоты A и D — 96 vCPU и 256 GiB, в E
+  `compute.instanceCores.count.ru-central1-e` = 32 vCPU, этого хватает на два
+  узла по 16. Запрос на 64 vCPU для E (atd7rv89qt836ti0q8r8 от 2026-12-08) в
+  обработке — после согласования поднять E до 3–4 узлов. Узлы preemptible;
   тома ClickHouse и Keeper создаются в `yc-network-ssd`.
 - Managed PostgreSQL и Valkey размещены в A, D и E (по три хоста: мастер и две
   реплики). Kafka живёт в кластере

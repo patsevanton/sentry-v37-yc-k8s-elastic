@@ -45,14 +45,14 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_a" {
 
   # 16 vCPU / 64 GiB на узел: пулу taskworker нужно 24 × 2 CPU, на узлах
   # 8 vCPU / 32 GiB он не планируется.
-  # Квота зоны A — 96 vCPU, 256 GiB и 340 GiB SSD. Три узла по 16 vCPU дают
-  # 48 vCPU, диск узла — 50 GiB, чтобы Kafka + ClickHouse + Keeper
+  # Квота зоны A — 96 vCPU, 256 GiB и 400 GiB SSD. Четыре узла по 16 vCPU дают
+  # 64 vCPU и 256 GiB, диск узла — 50 GiB, чтобы Kafka + ClickHouse + Keeper
   # в этой же зоне уложились в квоту SSD (см. §11 README).
   scale_policy {
     auto_scale {
-      min     = 1
-      max     = 3
-      initial = 2
+      min     = 3
+      max     = 4
+      initial = 4
     }
   }
 
@@ -94,12 +94,12 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # Квота зоны D — 96 vCPU, 256 GiB и 340 GiB SSD, как и в A.
+  # Квота зоны D — 96 vCPU, 256 GiB и 400 GiB SSD, как и в A.
   scale_policy {
     auto_scale {
-      min     = 1
-      max     = 3
-      initial = 2
+      min     = 3
+      max     = 4
+      initial = 4
     }
   }
 
@@ -142,18 +142,17 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
   # Узел того же профиля, что в A и D: 16 vCPU / 64 GiB.
   #
-  # max = 2, а не 3: фактическая квота зоны E — 32 vCPU
-  # (compute.instanceCores.count.ru-central1-e), три узла по 16 vCPU в неё не
-  # помещаются. С max = 3 cluster autoscaler пытается создать третий узел,
-  # получает quota exceeded и оставляет поды Pending, а
-  # scripts/check-quotas.sh вообще не даёт начать apply. Пока квоту не
-  # поднимут до 48, в E живут два узла; после поднятия вернуть max = 3, чтобы
-  # зона могла принять поды отказавшей A или D.
+  # min = 2, max = 2: фактическая квота зоны E — 32 vCPU
+  # (compute.instanceCores.count.ru-central1-e), это два узла по 16 vCPU.
+  # Запрос на 64 vCPU (atd7rv89qt836ti0q8r8 от 2026-12-08) в обработке; квоты
+  # памяти (256 GiB) и SSD зоны D (400 GiB) тем же запросом уже согласованы.
+  # После согласования квоты по ядрам поднять min/max до 3/4, вернуть в
+  # scripts/check-quotas.sh четыре узла для E и обновить README/AGENTS.md.
   scale_policy {
     auto_scale {
-      min     = 1
+      min     = 2
       max     = 2
-      initial = 1
+      initial = 2
     }
   }
 
