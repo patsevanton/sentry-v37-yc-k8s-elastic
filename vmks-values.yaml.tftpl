@@ -288,6 +288,16 @@ prometheus-node-exporter:
       memory: 128Mi
 
 victoria-metrics-operator:
+  # CRD оператора лежат в каталоге `crds/` чарта, а Helm применяет этот
+  # каталог только при `install`: при `helm upgrade` CRD остаются прежними.
+  # Оператор 0.76 падает на старте, если нужного вида CRD нет (так появился
+  # VMEstimator в 0.100.0), поэтому обновление CRD включаем штатным Job'ом
+  # чарта: pre-install/pre-upgrade хук распаковывает вшитый crd.yaml.bz2 и
+  # делает `kubectl apply --server-side`. Без этого флага CRD приходится
+  # применять вручную (команда — в README §2).
+  crds:
+    upgrade:
+      enabled: true
   priorityClassName: vmks-critical
   tolerations:
     - key: node.kubernetes.io/not-ready

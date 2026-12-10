@@ -164,7 +164,11 @@ kubectl get crd | grep monitoring.coreos.com
 
 Схема развёрнута и проверена: получается `VMCluster` с тремя `vmstorage` и тремя `vmselect`, по одному поду в каждой зоне, все скрейпы `VMServiceScrape`/`VMPodScrape` в состоянии `operational`, метрики Kafka и ClickHouse видны в `vmselect`. Поведение при отказе зоны проверяет `scripts/test-zone-failure.sh` (§10).
 
-> **Обновление CRD оператора.** В чарте включён `crds.plain: true`, а Helm не обновляет каталог `crds/` при `helm upgrade`: новые виды CRD (например `vmestimators.operator.victoriametrics.com`, без которого оператор 0.76 падает с `VMEstimator is missing at Kubernetes CRDs`) приезжают только с установкой. Перед обновлением чарта применяйте CRD из него вручную, иначе новый под оператора уходит в `CrashLoopBackOff`:
+> **Обновление CRD оператора.** В чарте включён `crds.plain: true`, а Helm не обновляет каталог `crds/` при `helm upgrade`: новые виды CRD (например `vmestimators.operator.victoriametrics.com`, без которого оператор 0.76 падает с `VMEstimator is missing at Kubernetes CRDs`) приезжают только с установкой. Поэтому в `vmks-values.yaml.tftpl` включён штатный механизм чарта — `victoria-metrics-operator.crds.upgrade.enabled: true`: хук `pre-install,pre-upgrade` запускает Job `vmks-crds-upgrade-crds`, который распаковывает вшитый в чарт `crd.yaml.bz2` и применяет его через `kubectl apply --server-side`. Отдельный ручной шаг при обновлении не нужен.
+>
+> Вариант называется именно с префиксом сабчарта: в чарте `victoria-metrics-operator` тот же флаг называется `crds.upgrade.enabled`, но на стеке ключ без префикса Helm молча проигнорирует.
+>
+> Если флаг всё-таки отключён, CRD применяются вручную до `helm upgrade`:
 >
 > ```bash
 > helm pull oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
