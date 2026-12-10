@@ -1,4 +1,4 @@
-# Sentry v37.0.0 в Yandex Cloud на Kubernetes
+# Sentry v37.0.2 в Yandex Cloud на Kubernetes
 
 > **Контекстный уровень: Level 1 (Project Details).**
 > Перед любым изменением кода или инфраструктуры используй эту карту для навигации.
@@ -8,14 +8,14 @@
 
 | Компонент | Технология | Где управляется | Namespace |
 |-----------|-----------|-----------------|-----------|
-| Sentry App | Helm chart `sentry/sentry` v37.0.0 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
+| Sentry App | Helm chart `sentry/sentry` v37.0.2 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
 | Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
-| Monitoring | VictoriaMetrics K8s Stack v0.99.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
+| Monitoring | VictoriaMetrics K8s Stack v0.100.1 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
 | Ingress / DNS | Terraform managed | `ip-dns.tf`, Terraform outputs | — |
 | Infra (VPC, K8S) | Terraform | `*.tf` в корне | — |
 
@@ -23,7 +23,7 @@
 
 - **Infrastructure as Code**: Terraform (Yandex Cloud provider)
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
-- **Application**: Sentry v37.0.0 через Helm-чарт `sentry/sentry`
+- **Application**: Sentry v37.0.2 через Helm-чарт `sentry/sentry`
 - **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
 - **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
@@ -73,9 +73,9 @@
 - `kubectl apply -f k8s/keda-ingest-consumer-events.yaml` — автоскейлинг ingest-consumer-events по Kafka lag
 - `kubectl apply -f k8s/keda-snuba-consumers.yaml` — автоскейлинг snuba-консьюмеров по лагу
 - `kubectl apply -f k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу топика `taskworker-ingest` (у пула `ingest` HPA чарта выключен в `values_sentry.yaml.tpl`)
-- `helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
+- `helm upgrade --install sentry sentry/sentry --version 37.0.2 -n sentry -f values_sentry.yaml --timeout=3600s --create-namespace` — установка/обновление Sentry
 - `kubectl apply -f k8s/priority-class.yaml` — PriorityClass `vmks-critical` (до helm-релиза VictoriaMetrics)
-- `helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack --version 0.99.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
+- `helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack --version 0.100.1 -n vmks -f vmks-values.yaml --wait --timeout=15m` — установка VictoriaMetrics
 - `helm upgrade --install keda kedacore/keda --version 2.21.1 -n keda --wait --timeout=10m` — установка KEDA
 - `kubectl -n sentry get pods` — проверка подов Sentry
 - `kubectl -n sentry get jobs` — проверка Job'ов Sentry

@@ -1,8 +1,8 @@
-# Развёртывание Sentry v37.0.0 в Yandex Cloud на Kubernetes
+# Развёртывание Sentry v37.0.2 в Yandex Cloud на Kubernetes
 
 ## Цели статьи
 
-Статья описывает процесс развёртывания Sentry v37.0.0 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
+Статья описывает процесс развёртывания Sentry v37.0.2 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
@@ -68,13 +68,15 @@ ClickHouse для Sentry/Snuba развёрнут в Kubernetes через [Alti
 
 **0.1. Установка clickhouse-operator**
 
-Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/clickhouse-operator-values.yaml) (operator смотрит только namespace `clickhouse`).
+Operator устанавливается вручную. Helm-values задаются в файле [clickhouse-operator-values.yaml](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/clickhouse-operator-values.yaml): namespace'ы перечислены в `watchNamespaces` (чарт раскладывает его в `watch.namespaces.include`), `onKeeperResourceUpdate: reconcile` остаётся в `configs.files.config.yaml`.
+
+Почему не `configs.files.config.yaml.watch.namespaces` списком: в чарте это таблица `{include, exclude}`, Helm на таком перекрытии пишет `cannot overwrite table with non table` и молча подменяет настройку целиком. В 0.28 оператор ожидает именно таблицу, поэтому список там уже не работает.
 
 ```bash
 helm repo add clickhouse-operator https://helm.altinity.com
 helm repo update
 helm upgrade --install clickhouse-operator clickhouse-operator/altinity-clickhouse-operator \
-  --version 0.27.4 \
+  --version 0.28.0 \
   --namespace clickhouse-operator \
   --create-namespace \
   -f clickhouse-operator-values.yaml \
@@ -160,7 +162,17 @@ kubectl get crd | grep monitoring.coreos.com
 
 Публичный вход в метрики — `vmselect` (`vmselect.<IP>.sslip.io`). Prometheus API в кластерном режиме живёт под префиксом `/select/<tenant>/prometheus`, поэтому запросы идут на `http://vmselect.<IP>.sslip.io/select/0/prometheus/api/v1/query`.
 
-Схема на стенде ещё не разворачивалась: `vmks-values.yaml` проверен рендером helm 0.99.1 (получается `VMCluster` с тремя `vmstorage` и `vmselect`), фактическую готовность кластера и поведение при отказе зоны нужно подтвердить первым развёртыванием.
+Схема развёрнута и проверена: получается `VMCluster` с тремя `vmstorage` и тремя `vmselect`, по одному поду в каждой зоне, все скрейпы `VMServiceScrape`/`VMPodScrape` в состоянии `operational`, метрики Kafka и ClickHouse видны в `vmselect`. Поведение при отказе зоны проверяет `scripts/test-zone-failure.sh` (§10).
+
+> **Обновление CRD оператора.** В чарте включён `crds.plain: true`, а Helm не обновляет каталог `crds/` при `helm upgrade`: новые виды CRD (например `vmestimators.operator.victoriametrics.com`, без которого оператор 0.76 падает с `VMEstimator is missing at Kubernetes CRDs`) приезжают только с установкой. Перед обновлением чарта применяйте CRD из него вручную, иначе новый под оператора уходит в `CrashLoopBackOff`:
+>
+> ```bash
+> helm pull oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
+>   --version 0.100.1 -d /tmp/vmks
+> tar xzf /tmp/vmks/victoria-metrics-k8s-stack-0.100.1.tgz -C /tmp/vmks
+> kubectl apply --server-side -f \
+>   /tmp/vmks/victoria-metrics-k8s-stack/charts/victoria-metrics-operator/charts/crds/crds/crd.yaml
+> ```
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
@@ -172,7 +184,7 @@ Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из 
 kubectl apply -f k8s/priority-class.yaml
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
-  --version 0.99.1 \
+  --version 0.100.1 \
   -n vmks \
   -f vmks-values.yaml \
   --wait --timeout=15m
@@ -384,7 +396,7 @@ kubectl apply -f k8s/managed-redis-credentials.yaml
 kubectl create namespace sentry
 helm repo add sentry https://sentry-kubernetes.github.io/charts
 helm repo update
-helm upgrade --install sentry sentry/sentry --version 37.0.0 -n sentry \
+helm upgrade --install sentry sentry/sentry --version 37.0.2 -n sentry \
   -f values_sentry.yaml --timeout=7200s --create-namespace
 ```
 
@@ -1361,15 +1373,23 @@ yc quota-manager quota-limit list --resource-id <cloud-id> \
 
 | Зона | vCPU | RAM | SSD | Узлы стенда (max) | Запас vCPU |
 |---|---|---|---|---|---|
-| `ru-central1-a` | 96 | 256 GiB | 400 GiB | 3 × 16 = 48 | 48 |
-| `ru-central1-d` | 96 | 256 GiB | 340 GiB | 3 × 16 = 48 | 48 |
-| `ru-central1-e` | 32 | 208 GiB | 400 GiB | 2 × 16 = 32 | 0 |
+| `ru-central1-a` | 96 | 256 GiB | 400 GiB | 4 × 16 = 64 | 32 |
+| `ru-central1-d` | 96 | 256 GiB | 400 GiB | 4 × 16 = 64 | 32 |
+| `ru-central1-e` | 32 | 256 GiB | 400 GiB | 2 × 16 = 32 | 0 |
 
 Вывод: при потере зоны A или D две оставшиеся зоны подхватывают нагрузку
 только частично — в E запаса нет (32 vCPU квоты целиком уходят на два узла), а
-в живой A/D остаётся 48 vCPU сверх текущих трёх узлов, тогда как отказавшая
-зона несёт до 48. Полный переезд трёх зон в две текущие квоты не помещается;
+в живой A/D остаётся 32 vCPU сверх текущих четырёх узлов, тогда как отказавшая
+зона несёт до 64. Полный переезд трёх зон в две текущие квоты не помещается;
 для этого нужен запас в E — квота поднимается с 32 до 48 vCPU (запрос в
 quota-manager), и только после этого `max` в `k8s-node-group-e` можно вернуть
 с 2 на 3. «Переключаться» при потере региона сейчас некуда — это
 зафиксировано, чтобы не выяснялось в момент аварии.
+
+На 10.12.2026 в quota-manager по зоне E висят два несогласованных запроса:
+`atd7rv89qt836ti0q8r8` (64 vCPU, создан 08.12) и `atdr04frs7al0u0v4r46`
+(48 vCPU, создан 07.12) — оба в статусе `PROCESSING`. Пока квота
+`compute.instanceCores.count.ru-central1-e` остаётся 32 vCPU, `max = 3` в
+`k8s-node-group-e` невозможен: третий узел по 16 vCPU не создастся, поды
+останутся `Pending`. Поэтому в `k8s.tf` у E `min = max = 2`, а
+`scripts/check-quotas.sh` считает E по двум узлам.
