@@ -1,11 +1,22 @@
+# Значения Helm-чарта Altinity clickhouse-operator.
+#
+# Namespace'ы задаются ключом `watchNamespaces` (чарт раскладывает его в
+# `watch.namespaces.include` в config.yaml оператора). Вкладываться в
+# `configs.files.config.yaml.watch.namespaces` списком нельзя: в чарте это
+# таблица `{include, exclude}`, и Helm на таком перекрытии пишет
+# "cannot overwrite table with non table" — список молча подменяет настройку
+# целиком и в 0.28 оператор её уже не принимает.
+watchNamespaces:
+  - clickhouse
+  - sentry
+
 configs:
   files:
     config.yaml:
-      watch:
-        namespaces:
-          - clickhouse
-          - sentry
       reconcile:
         coordination:
           keeper:
+            # Keeper-кластер меняется через оператор: при обновлении
+            # ClickHouseInstallation пересобираем реплики, чтобы они увидели
+            # новый состав Keeper.
             onKeeperResourceUpdate: reconcile

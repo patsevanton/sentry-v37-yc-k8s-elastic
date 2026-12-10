@@ -6,7 +6,7 @@
 # при высоком потоке событий один под snuba с одним процессом становится следующим
 # узким местом после ingest-консьюмера.
 #
-# Группы взяты из аргументов чарта 37.0.0 (`--consumer-group` в
+# Группы взяты из аргументов чарта 37.0.2 (`--consumer-group` в
 # templates/snuba/deployment-snuba-consumer.yaml и
 # deployment-snuba-transactions-consumer.yaml). Метрику отдаёт kafka-exporter
 # Strimzi, её скрейпит VMAgent, KEDA читает из vmselect (VMCluster).
