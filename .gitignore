@@ -54,3 +54,7 @@ vmks-values.yaml
 
 # Отчёты проверок (scripts/test-zone-failure.sh и подобные)
 artifacts/
+
+# Python-кэш от scripts/*.py
+__pycache__/
+*.pyc

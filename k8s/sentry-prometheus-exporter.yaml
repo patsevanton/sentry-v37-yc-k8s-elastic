@@ -21,7 +21,10 @@ spec:
     spec:
       containers:
         - name: sentry-prometheus-exporter
-          image: docker.io/italux/sentry-prometheus-exporter:latest
+          # Тег `latest` плавающий: образ мог измениться без правки манифеста.
+          # Пинуем digest того же образа, что проверялся на стенде. Полный
+          # рефакторинг нагрузки экспортёра — в issue #5.
+          image: docker.io/italux/sentry-prometheus-exporter@sha256:689ed195796eb87a08efbae3b7ebeff92f9ba552fbbb94b23bb8724667e45fc8
           ports:
             - containerPort: 9790
               name: metrics

@@ -86,7 +86,7 @@ externalPostgresql:
   existingSecretKeys:
     password: "password"
   database: "${external_postgresql.database}"
-  sslmode: "${external_postgresql.sslmode}"
+  sslMode: "${external_postgresql.sslmode}"
 %{ endif ~}
 
 cache:

@@ -1,8 +1,8 @@
-# Развёртывание Sentry v37.0.2 в Yandex Cloud на Kubernetes
+# Развёртывание Sentry v37.1.1 в Yandex Cloud на Kubernetes
 
 ## Цели статьи
 
-Статья описывает процесс развёртывания Sentry v37.0.2 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
+Статья описывает процесс развёртывания Sentry v37.1.1 в Yandex Cloud на кластере Kubernetes. Будет развёрнуто:
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
@@ -172,15 +172,15 @@ kubectl get crd | grep monitoring.coreos.com
 >
 > ```bash
 > helm pull oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
->   --version 0.100.1 -d /tmp/vmks
-> tar xzf /tmp/vmks/victoria-metrics-k8s-stack-0.100.1.tgz -C /tmp/vmks
+>   --version 0.100.2 -d /tmp/vmks
+> tar xzf /tmp/vmks/victoria-metrics-k8s-stack-0.100.2.tgz -C /tmp/vmks
 > kubectl apply --server-side -f \
 >   /tmp/vmks/victoria-metrics-k8s-stack/charts/victoria-metrics-operator/charts/crds/crds/crd.yaml
 > ```
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.1.0**: чарт и image лежат в `ghcr.io`, который доступен из кластера.
+Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.2.0**: чарт и image лежат в `ghcr.io`, который доступен из кластера.
 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§10) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
@@ -188,7 +188,7 @@ Terraform ставит Traefik сам (`helm_release.traefik` в `k8s.tf`) из 
 kubectl apply -f k8s/priority-class.yaml
 kubectl create namespace vmks
 helm upgrade --install vmks oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
-  --version 0.100.1 \
+  --version 0.100.2 \
   -n vmks \
   -f vmks-values.yaml \
   --wait --timeout=15m
@@ -400,7 +400,7 @@ kubectl apply -f k8s/managed-redis-credentials.yaml
 kubectl create namespace sentry
 helm repo add sentry https://sentry-kubernetes.github.io/charts
 helm repo update
-helm upgrade --install sentry sentry/sentry --version 37.0.2 -n sentry \
+helm upgrade --install sentry sentry/sentry --version 37.1.1 -n sentry \
   -f values_sentry.yaml --timeout=7200s --create-namespace
 ```
 
@@ -738,7 +738,15 @@ kubectl -n chaos-mesh delete schedule kill-sentry-web
 kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 ```
 
-`TimeChaos` в набор не вошёл: он рапортует `AllInjected`, но часы внутри контейнера не сдвигаются (метки времени в логах `sentry-web` совпадают с хостом). Проверка с ним была бы ложноположительной — сначала надо разобраться с time-неймспейсами на узлах.
+`TimeChaos` в набор не вошёл: он рапортует `AllInjected`, но метки времени в
+логах `sentry-web` совпадают с хостом. Это не баг стенда: Linux time namespace
+виртуализует только `CLOCK_MONOTONIC` и `CLOCK_BOOTTIME`, а `CLOCK_REALTIME`
+(настенное время, которым подписываются логи и события) в namespace не
+переносится — см. [time_namespaces(7)](https://man7.org/linux/man-pages/man7/time_namespaces.7.html).
+`TimeChaos` сдвигает monotonic/boottime-offset, поэтому задержки и таймауты в
+процессе он проверяет, а «часы в логах» — нет. Эксперимент с `TimeChaos`
+имеет смысл только если приложение читает monotonic-clock; для Sentry это не
+так, поэтому пример в `k8s/chaos/` не добавлен.
 
 Проверять `kubectl -n chaos-mesh get podchaos,networkchaos,stresschaos,timechaos,schedule` после прогона: `Schedule` остаётся и стреляет снова, разовые объекты надо удалять.
 
@@ -797,9 +805,12 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 | `--nlb` | автоопределение по IP | id балансировщика для `--method nlb-disable` |
 | `--nlb-hold` | `180` | сколько секунд зона выключена на NLB |
 | `--wait-timeout` | `1800` | сколько секунд ждать восстановления |
+| `--stabilize-timeout` | `300` | сколько секунд после возврата узла ждать, пока ClickHouse снова 3/3, а Kafka — без under-replicated |
 | `--poll-interval` | `10` | шаг опроса состояния |
 | `--no-restore` | выключен | не ждать возврата узла, выйти после замера отказа |
 | `--artifacts-dir` | `artifacts` | куда писать отчёты |
+| `--load-rps` | `1` | темп нагрузочной пробы в Sentry, событий/с (`0` — выключить) |
+| `--load-dsn` | Secret `demo-python` | DSN для пробы (иначе `SENTRY_DSN_PERF` или Secret демо-клиента) |
 | `--yes` | выключен | не спрашивать подтверждение |
 
 Скрипт делает шесть шагов: проверяет раскладку 1/1/1, снимает состояние компонентов, выводит зону из строя, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт восстановления и стабилизации данных (ClickHouse 3/3, Kafka без under-replicated), пишет отчёт. YC разрешает менять зоны NLB не чаще раза в две минуты, поэтому `--nlb-hold` по умолчанию 180 с, а `enable-zones` после ошибки сверяет `disable_zone_statuses`: если `--duration` уже истёк и зона вернулась сама, это не считается сбоем восстановления. В режиме `stop` зона выводится остановкой ВМ (`yc compute instance stop --id`) с принудительным уводом мастера PostgreSQL и Valkey из отключаемой зоны; в режиме `drop` — маркировкой узлов зоны (`chaos.patsevanton/zone-isolate=true`), DaemonSet ставит `DROP`, а через `--drop-timeout` снимает правила сам, после чего скрипт удаляет DaemonSet и метки; в режиме `nlb-disable` — `yc load-balancer nlb disable-zones`, а зона возвращается в балансировку через `trap` и в конце прогона.
@@ -807,9 +818,13 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 **Расчётный бюджет обнаружения отказа зоны.** Аннотации CCM на сервисе
 Traefik (`k8s.tf`) задают проверку NLB явно: интервал 2 с, таймаут 1 с, порог
 unhealthy 3, порог healthy 2. Бюджет обнаружения — `interval × unhealthy
-threshold = 2 × 3 = 6 с` плюс задержка применения в балансировщике. В прогонах
-`drop` и `nlb-disable` Sentry не отдал ни одного неуспешного ответа; отдельного
-замера времени исключения узлов зоны из балансировщика пока нет.
+threshold = 2 × 3 = 6 с` плюс задержка применения в балансировщике. Замера
+времени исключения узлов зоны из балансировщика нет: с площадки, где шли
+прогоны, внешний адрес стенда недоступен, поэтому нагрузка и HTTP-проверки
+шли через `kubectl port-forward` до сервиса Traefik, а балансировщик в путь
+не входил. Режим `nlb-disable` в такой схеме проверяет только управляющий
+путь (`disable-zones`, `disable_zone_statuses`, возврат зоны) и то, что
+Traefik и Sentry его переживают.
 `externalTrafficPolicy: Local` обязателен вместе с ним: при `Cluster`
 TCP-проверка NLB отвечает kube-proxy на любом узле, а не Traefik, и узел
 без пода остаётся в балансировке. С `Local` узлы без пода Traefik
@@ -822,8 +837,17 @@ TCP-проверка NLB отвечает kube-proxy на любом узле, �
 Отчёт складывается в `artifacts/zone-failure-<время>/`:
 
 - `report.md` — тайминги (когда узел стал `NotReady`, когда пропал и вернулся Sentry, когда поды зоны снова `Running`), состояние компонентов до и после;
-- `report.json` — те же данные для сравнения прогонов, включая `pending_reasons` (причина `PodScheduled` у каждого застрявшего пода), пик under-replicated partitions, время стабилизации данных (`data_stabilized`) и блок `nlb` для режима `nlb-disable`;
+- `report.json` — те же данные для сравнения прогонов, включая `pending_reasons` (причина `PodScheduled` у каждого застрявшего пода), блок `load` (принятый темп, p99, доля 429 и доля ошибок до/во время/после отказа), `alerts` (какие алерты vmalert были firing и в какие секунды), пик under-replicated partitions, время стабилизации данных (`data_stabilized`) и блок `nlb` для режима `nlb-disable`;
+- `load.csv` — сырые ответы ingest-endpoint от нагрузочной пробы (`epoch,status,latency_ms`), `load-probe.log` — её лог;
 - `snapshot.log` — сырые снимки раскладки, реплик ClickHouse, Kafka, PostgreSQL и Valkey.
+
+**Влияние на приём событий.** Параллельно с отказом скрипт шлёт события в
+Sentry с темпом `--load-rps` (по умолчанию 1 событие/с) на DSN демо-клиента и
+считает ответы ingest-endpoint. В отчёте появляется таблица «до / во время /
+после»: принятый темп, p99, доля 429 и доля ошибок. Это то, что видит SDK клиента, а не
+состояние подов: просадка приёма при живых подах видна именно здесь. Если DSN
+не найден, проба пропускается с `WARN`, а в `report.json` остаётся
+`load.enabled: false`.
 
 **Что считать нормой.**
 
@@ -850,7 +874,15 @@ TCP-проверка NLB отвечает kube-proxy на любом узле, �
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
 - Это тест потери зоны, а не планового обслуживания. Для `drain` действуют PDB: у Kafka `minAvailable: 2`, а у ClickHouse и Keeper оператор Altinity создаёт по одному PDB на кластер с `maxUnavailable: 1` (`chi-sentry-clickhouse-sentry-cluster` и `chk-clickhouse-keeper-keeper-cluster`; `pdbManaged` по умолчанию включён). То есть одновременно вытесняется не больше одного пода из трёх, а отказ зоны PDB не ограничивает: остановка preemptible-узла — недобровольное прерывание.
 - Режим `drop` снять досрочно нельзя: пока правила `DROP` стоят, kubelet недоступен и `kubectl exec` до узла не доходит. Изоляция снимается только по таймеру `--drop-timeout`. Если контейнер DaemonSet будет убит раньше, правила останутся до перезагрузки ВМ — поэтому режим допустим только на одноразовом стенде.
-- Режим `drop` проверен на одноразовом стенде 07.12.2026 (зона `ru-central1-e`, изоляция 600 с): узел ушёл в `NotReady` через 89 с, реплик ClickHouse стало меньше трёх через 145 с, узел вернулся через 648 с, поды зоны снова `Running` через 32 с после возврата. Sentry не отдал ни одного неуспешного ответа за прогон; under-replicated partitions выросли до 406 и вернулись к нулю к 910 с, тогда же ClickHouse снова 3/3, Pending-подов нет. `iptables DROP` на узлах Yandex Managed K8s совместим с CNI: kubelet теряет apiserver и узел уходит в `NotReady`, как и ожидалось. Отчёт прогона лежит в `artifacts/`, каталог в git не коммитится.
+- Прогоны 12.12.2026 на одноразовом стенде (зоны A/D/E, Sentry 37.1.1, Traefik 43.2.0, Kafka 4.3.2). Отсчёт — от включения отказа:
+
+  | Прогон | `NotReady` | Возврат узла | Поды зоны `Running` | Данные стабильны | Полное восстановление |
+  |---|---|---|---|---|---|
+  | `stop`, зона `ru-central1-d`, один узел | 89 с | 434 с, ВМ подняла node group | 616 с | 653 с | 717 с |
+  | `drop`, зона `ru-central1-e`, вся зона, изоляция 600 с | 103 с | 642 с, правила снял таймер | 732 с | 751 с | 818 с |
+  | `nlb-disable`, зона `ru-central1-a`, 180 с | — (узлы живы) | 229 с | — (поды не трогались) | 249 с | 313 с |
+
+  Приём событий: в `stop` из 3100 запросов пробы 0 ошибок, p99 159 мс; в `drop` 6 таймаутов из 3293 сразу после включения изоляции, дальше 2xx, p99 174 мс; в `nlb-disable` один ответ 502 из 1088, p99 180 мс. В `drop` живых реплик ClickHouse было меньше трёх с 168 с, under-replicated partitions выросли до 399 и вернулись к нулю к 687 с. Отчёты лежат в `artifacts/zone-failure-*`, каталог в git не коммитится.
 
 Ручной сценарий, если скрипт недоступен:
 
