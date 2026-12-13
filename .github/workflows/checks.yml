@@ -1,0 +1,38 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: 0.8.0
+      YAMLLINT_VERSION: 1.37.1
+    steps:
+      # actions/checkout инициализирует репозиторий с SHA-1 и не работает с
+      # репозиториями в формате SHA-256 (см. .github/workflows/docker.yml).
+      # PR собирается в merge-коммит refs/pull/<N>/merge, которого в обычном
+      # clone нет, поэтому забираем GITHUB_REF отдельно: для pull_request это
+      # refs/pull/<N>/merge, для push — refs/heads/<branch>.
+      - name: Checkout repository
+        run: |
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --quiet origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+
+      - name: Install kubeconform and yamllint
+        run: |
+          curl -fsSL \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+          python3 -m pip install --quiet "yamllint==${YAMLLINT_VERSION}"
+          yamllint --version
+
+      - name: Validate manifests
+        run: ./scripts/validate-manifests.sh
