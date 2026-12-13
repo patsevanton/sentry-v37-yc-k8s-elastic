@@ -39,6 +39,21 @@ grafana:
     hosts:
       - grafana.${ingress_public_ip}.sslip.io
 
+# Master Yandex Managed K8s управляемый и живёт вне кластера: kube-controller-manager,
+# kube-scheduler и kube-etcd недоступны для скрейпинга. С enabled: false чарт не
+# создаёт для них scrape-job'ы, а группы defaultRules, завязанные на эти метрики
+# (kubernetes-system-controller-manager, kubernetes-system-scheduler,
+# kube-scheduler.rules, etcd), получают enabled: false из тех же значений: в чарте
+# 0.100.2 они гейтятся через kubeScheduler/kubeControllerManager/kubeEtcd.
+# Без этого vmagent держит пустой scrape-pool (ScrapePoolHasNoTargets), а vmalert
+# сыплет RecordingRulesNoData по правилам, у которых нет данных.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
 vmsingle:
   enabled: false
 
@@ -85,6 +100,18 @@ vmcluster:
               requests:
                 storage: 10Gi
       extraArgs:
+        # Поиск выполняется на vmstorage, и дефолт maxConcurrentRequests=2 даёт
+        # 429 «couldn't start executing in 10s», когда vmalert оценивает правила
+        # пачкой, а Grafana в это же время тянет широкие панели. 32, а не 128 как
+        # на perf-стенде: там 15 000 правил и лимит памяти 8Gi, здесь — дефолтные
+        # правила чарта и 2Gi, поэтому потолок держим ниже.
+        search.maxConcurrentRequests: "32"
+        # Сколько запрос может ждать в очереди до отказа. Оценка правил идёт
+        # серией запросов, и 60s покрывают пик без ложных 429.
+        search.maxQueueDuration: "60s"
+        # Дефолт 1M уникальных рядов режет запросы по vmalert_*-метрикам: там
+        # ряд на каждое правило. 2M — запас под defaultRules без риска OOM при 2Gi.
+        search.maxUniqueTimeseries: "2000000"
         # Две реплики vmagent пишут одни и те же ряды: без дедупликации
         # графики двоятся. 20s совпадает с vmagent.spec.scrapeInterval —
         # при изменении интервала скрейпинга правьте оба места.
@@ -130,6 +157,17 @@ vmcluster:
               requests:
                 storage: 1Gi
       extraArgs:
+        # vmalert шлёт пачку запросов при оценке правил, поэтому дефолт
+        # maxConcurrentRequests=2 упирается в 429 «couldn't start executing in 10s».
+        # 32 вместо 128 с perf-стенда: там 15 000 правил и 8Gi памяти, здесь
+        # 500m CPU и 1Gi на под — лишний параллелизм только удлинит очередь.
+        search.maxConcurrentRequests: "32"
+        search.maxQueueDuration: "60s"
+        # Согласовано с vmstorage: иначе тяжёлый запрос режется на одном из слоёв.
+        search.maxUniqueTimeseries: "2000000"
+        # Тяжёлым панелям — несколько воркеров на один запрос; 4 вместо 8 по той
+        # же причине, что и maxConcurrentRequests.
+        search.maxWorkersPerQuery: "4"
         # Согласовано с vmstorage: иначе дедупликация работает только на
         # одном слое и на графиках остаются дубли.
         dedup.minScrapeInterval: 20s
@@ -207,6 +245,11 @@ vmalert:
   spec:
     priorityClassName: vmks-critical
     replicaCount: 2
+    # Дефолт чарта — 20s, столько же, сколько scrapeInterval: правила
+    # пересчитываются чаще, чем появляются новые точки, и зря грузят vmselect.
+    # 1m как на perf-стенде: алерты реагируют на инцидент с задержкой до минуты,
+    # зато цикл оценки не конкурирует с Grafana за те же запросы.
+    evaluationInterval: "1m"
     tolerations:
       - key: node.kubernetes.io/not-ready
         operator: Exists
