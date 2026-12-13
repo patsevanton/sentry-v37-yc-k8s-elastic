@@ -56,10 +56,12 @@
 | `scripts/test-zone-failure.sh` | Тест отказа зоны: остановка узла, замеры восстановления, отчёт в `artifacts/zone-failure-*` | При изменении проверок отказоустойчивости или состава зон |
 | `scripts/test-nodestore-perf.sh` | Нагрузочный тест S3 nodestore (прямой S3 + события через Sentry), отчёт в `artifacts/nodestore-perf-*` | При изменении проверок производительности nodestore |
 | `k8s/nodestore-perf/` | ConfigMap со скриптами и Job'ы нагрузочного теста | При изменении сценария нагрузки |
+| `scripts/validate-manifests.sh`, `.yamllint`, `.github/workflows/checks.yml` | Проверка манифестов без кластера: kubeconform по схемам Kubernetes и CRD + yamllint | При изменении манифестов, набора CRD или правил линтера |
 
 ## Key Commands
 
 - `terraform init` — инициализация Terraform
+- `./scripts/validate-manifests.sh` — проверка `k8s/` и `demo/` через kubeconform и yamllint (кластер не нужен)
 - `terraform plan` — план изменений инфраструктуры
 - `terraform apply` — применение инфраструктуры
 - `terraform output -raw ingress_public_ip` — получить внешний IP ingress

@@ -1,17 +1,19 @@
 # Job прямого замера Object Storage (PUT/GET в бакет nodestore).
-# Рендерится scripts/test-nodestore-perf.sh; S3-креды берутся из Secret
-# nodestore-perf-env.
+# Рендерится scripts/test-nodestore-perf.sh через envsubst (${JOB_NAME} и т.п.);
+# S3-креды берутся из Secret nodestore-perf-env. Переменные держим в виде
+# ${ИМЯ}, чтобы файл рендерился штатным envsubst, а не отдельным набором
+# sed-правил.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: __JOB_NAME__
+  name: ${JOB_NAME}
   namespace: sentry
   labels:
     app: nodestore-perf
     role: s3bench
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: __ACTIVE_DEADLINE__
+  activeDeadlineSeconds: ${ACTIVE_DEADLINE}
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
@@ -35,13 +37,13 @@ spec:
                 name: nodestore-perf-env
           env:
             - name: MODE
-              value: "__MODE__"
+              value: "${MODE}"
             - name: OBJECTS
-              value: "__OBJECTS__"
+              value: "${OBJECTS}"
             - name: OBJECT_BYTES
-              value: "__OBJECT_BYTES__"
+              value: "${OBJECT_BYTES}"
             - name: CONCURRENCY
-              value: "__CONCURRENCY__"
+              value: "${CONCURRENCY}"
             - name: COMPRESSION
               value: "true"
             - name: CLEANUP
