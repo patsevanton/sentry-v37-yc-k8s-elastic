@@ -21,8 +21,9 @@
 # событий/с задавайте несколько проектов (`--projects 12`), иначе весь поток событий
 # уходит в один брокер и замер показывает потолок одной партиции.
 #
-# Требования: kubectl с контекстом стенда, jq, curl. Образы Job'ов
-# (python:3.12-slim) качаются из интернета, пакеты ставятся при старте.
+# Требования: kubectl с контекстом стенда, jq, curl, envsubst (пакет
+# gettext-base). Образы Job'ов (python:3.12-slim) качаются из интернета,
+# пакеты ставятся при старте.
 #
 # Использование:
 #   ./scripts/test-nodestore-perf.sh --yes
@@ -295,18 +296,22 @@ echo "$lag_before" >"${RUN_DIR}/raw/kafka-lag-before.txt"
 restarts_before="$(pod_restarts)"
 echo "${restarts_before:-нет}" >"${RUN_DIR}/raw/pod-restarts-before.txt"
 
+# Манифесты Job'ов рендерятся envsubst: в файлах стоят ${ИМЯ}, а здесь
+# перечислены переменные, которые подставляются. Список нужен, чтобы
+# envsubst не трогал ничего другого; переменная, забытая здесь, останется в
+# манифесте как есть и всплывёт на kubectl apply.
+s3bench_vars='${JOB_NAME} ${ACTIVE_DEADLINE} ${MODE} ${OBJECTS} ${OBJECT_BYTES} ${CONCURRENCY}'
+loadgen_vars='${JOB_NAME} ${ACTIVE_DEADLINE} ${RPS} ${DURATION} ${WARMUP} ${SETTLE}'
+loadgen_vars+=' ${WORKERS} ${EVENT_BYTES} ${SHARD_COUNT} ${SHARD_INDEX} ${RAMP}'
+loadgen_vars+=' ${TRANSACTION_RATIO} ${STAT_BUCKET}'
+
 s3_report=""
 if [[ "$RUN_S3BENCH" == true ]]; then
   log "прямой замер S3: ${S3_OBJECTS} объектов по ${EVENT_BYTES} байт, concurrency ${S3_CONCURRENCY}"
   s3job="nodestore-perf-s3bench-${TIMESTAMP,,}"
-  sed \
-    -e "s|__JOB_NAME__|${s3job}|g" \
-    -e "s|__ACTIVE_DEADLINE__|1800|g" \
-    -e "s|__MODE__|mixed|g" \
-    -e "s|__OBJECTS__|${S3_OBJECTS}|g" \
-    -e "s|__OBJECT_BYTES__|${EVENT_BYTES}|g" \
-    -e "s|__CONCURRENCY__|${S3_CONCURRENCY}|g" \
-    k8s/nodestore-perf/s3bench-job.yaml | kubectl apply -f - >/dev/null
+  JOB_NAME="$s3job" ACTIVE_DEADLINE=1800 MODE=mixed \
+    OBJECTS="$S3_OBJECTS" OBJECT_BYTES="$EVENT_BYTES" CONCURRENCY="$S3_CONCURRENCY" \
+    envsubst "$s3bench_vars" <k8s/nodestore-perf/s3bench-job.yaml | kubectl apply -f - >/dev/null
   wait_job "$s3job" 1800
   kubectl -n "$NAMESPACE" logs "job/${s3job}" >"${RUN_DIR}/raw/s3bench.log" 2>&1 || true
   s3_report="$(report_json "${RUN_DIR}/raw/s3bench.log" || true)"
@@ -321,21 +326,12 @@ for ((shard = 0; shard < SHARDS; shard++)); do
   if [[ "$SHARDS" -gt 1 && "$shard" -ne 0 ]]; then
     shard_stat_bucket=false
   fi
-  sed \
-    -e "s|__JOB_NAME__|${job}|g" \
-    -e "s|__ACTIVE_DEADLINE__|${active_deadline}|g" \
-    -e "s|__RPS__|${RPS}|g" \
-    -e "s|__DURATION__|${DURATION}|g" \
-    -e "s|__WARMUP__|${WARMUP}|g" \
-    -e "s|__SETTLE__|${SETTLE}|g" \
-    -e "s|__WORKERS__|${WORKERS}|g" \
-    -e "s|__EVENT_BYTES__|${EVENT_BYTES}|g" \
-    -e "s|__SHARD_COUNT__|${SHARDS}|g" \
-    -e "s|__SHARD_INDEX__|${shard}|g" \
-    -e "s|__RAMP__|${RAMP}|g" \
-    -e "s|__TRANSACTION_RATIO__|${TRANSACTION_RATIO}|g" \
-    -e "s|__STAT_BUCKET__|${shard_stat_bucket}|g" \
-    k8s/nodestore-perf/loadgen-job.yaml | kubectl apply -f - >/dev/null
+  JOB_NAME="$job" ACTIVE_DEADLINE="$active_deadline" RPS="$RPS" \
+    DURATION="$DURATION" WARMUP="$WARMUP" SETTLE="$SETTLE" WORKERS="$WORKERS" \
+    EVENT_BYTES="$EVENT_BYTES" SHARD_COUNT="$SHARDS" SHARD_INDEX="$shard" \
+    RAMP="$RAMP" TRANSACTION_RATIO="$TRANSACTION_RATIO" \
+    STAT_BUCKET="$shard_stat_bucket" \
+    envsubst "$loadgen_vars" <k8s/nodestore-perf/loadgen-job.yaml | kubectl apply -f - >/dev/null
   load_jobs+=("$job")
 done
 

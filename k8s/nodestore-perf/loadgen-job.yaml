@@ -1,18 +1,19 @@
 # Job нагрузочного теста: события через Sentry SDK.
-# Рендерится scripts/test-nodestore-perf.sh (подставляет __JOB_NAME__ и т.п.),
+# Рендерится scripts/test-nodestore-perf.sh через envsubst (${JOB_NAME} и т.п.),
 # вручную применять не нужно: DSN и S3-креды скрипт кладёт в Secret
-# nodestore-perf-env.
+# nodestore-perf-env. Переменные держим в виде ${ИМЯ}, чтобы файл рендерился
+# штатным envsubst, а не отдельным набором sed-правил.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: __JOB_NAME__
+  name: ${JOB_NAME}
   namespace: sentry
   labels:
     app: nodestore-perf
     role: loadgen
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: __ACTIVE_DEADLINE__
+  activeDeadlineSeconds: ${ACTIVE_DEADLINE}
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
@@ -36,27 +37,27 @@ spec:
                 name: nodestore-perf-env
           env:
             - name: RPS
-              value: "__RPS__"
+              value: "${RPS}"
             - name: DURATION_SECONDS
-              value: "__DURATION__"
+              value: "${DURATION}"
             - name: WARMUP_SECONDS
-              value: "__WARMUP__"
+              value: "${WARMUP}"
             - name: SETTLE_SECONDS
-              value: "__SETTLE__"
+              value: "${SETTLE}"
             - name: WORKERS
-              value: "__WORKERS__"
+              value: "${WORKERS}"
             - name: EVENT_BYTES
-              value: "__EVENT_BYTES__"
+              value: "${EVENT_BYTES}"
             - name: SHARD_COUNT
-              value: "__SHARD_COUNT__"
+              value: "${SHARD_COUNT}"
             - name: SHARD_INDEX
-              value: "__SHARD_INDEX__"
+              value: "${SHARD_INDEX}"
             - name: RAMP_SECONDS
-              value: "__RAMP__"
+              value: "${RAMP}"
             - name: TRANSACTION_RATIO
-              value: "__TRANSACTION_RATIO__"
+              value: "${TRANSACTION_RATIO}"
             - name: STAT_BUCKET
-              value: "__STAT_BUCKET__"
+              value: "${STAT_BUCKET}"
           resources:
             requests:
               cpu: 200m
