@@ -16,10 +16,14 @@ jobs:
     steps:
       # actions/checkout инициализирует репозиторий с SHA-1 и не работает с
       # репозиториями в формате SHA-256 (см. .github/workflows/docker.yml).
+      # PR собирается в merge-коммит refs/pull/<N>/merge, которого в обычном
+      # clone нет, поэтому забираем GITHUB_REF отдельно: для pull_request это
+      # refs/pull/<N>/merge, для push — refs/heads/<branch>.
       - name: Checkout repository
         run: |
           git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
-          git checkout --force -B "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
+          git fetch --quiet origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
 
       - name: Install kubeconform and yamllint
         run: |
