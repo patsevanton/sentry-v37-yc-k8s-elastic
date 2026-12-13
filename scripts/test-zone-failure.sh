@@ -39,6 +39,9 @@
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-a --method nlb-disable --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-d --load-rps 5 --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-d --method drop \
+#     --drop-timeout 600 --stabilize-timeout 600 --yes
 #
 # Переменные:
 #   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
@@ -48,6 +51,9 @@
 #   ZONE_POLL_INTERVAL  — шаг опроса в секундах (по умолчанию 10)
 #   ZONE_STABILIZE_TIMEOUT — сколько ждать стабилизации данных после возврата
 #                          узла (по умолчанию 300)
+#   ZONE_LOAD_RPS       — темп нагрузочной пробы, событий/с (по умолчанию 1;
+#                          0 — выключить)
+#   SENTRY_DSN_PERF     — DSN для пробы (иначе Secret demo-python/sentry-dsn-python)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -69,6 +75,13 @@ CH_CLUSTER="${CH_CLUSTER:-sentry-cluster}"
 PG_CLUSTER="${PG_CLUSTER:-sentry-pg-managed}"
 REDIS_CLUSTER="${REDIS_CLUSTER:-sentry-redis-managed}"
 DB_FAILOVER_TIMEOUT="${DB_FAILOVER_TIMEOUT:-300}"
+# Нагрузка «со стороны клиента»: события в Sentry с заданным темпом. Нужна,
+# чтобы отчёт отвечал на вопрос «что увидел пользователь», а не только «что
+# стало с подами»: без потока событий падение приёма не видно.
+LOAD_RPS="${ZONE_LOAD_RPS:-1}"
+LOAD_DSN="${SENTRY_DSN_PERF:-}"
+LOAD_PID=""
+LOAD_CSV=""
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -83,8 +96,11 @@ while [[ $# -gt 0 ]]; do
     --nlb) NLB="${2:-}"; shift 2 ;;
     --nlb-hold) NLB_HOLD="${2:-}"; shift 2 ;;
     --wait-timeout) WAIT_TIMEOUT="${2:-}"; shift 2 ;;
+    --stabilize-timeout) STABILIZE_TIMEOUT="${2:-}"; shift 2 ;;
     --poll-interval) POLL_INTERVAL="${2:-}"; shift 2 ;;
     --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
+    --load-rps) LOAD_RPS="${2:-}"; shift 2 ;;
+    --load-dsn) LOAD_DSN="${2:-}"; shift 2 ;;
     --no-restore) RESTORE=false; shift ;;
     --force) FORCE=true; shift ;;
     --yes) ASSUME_YES=true; shift ;;
@@ -282,7 +298,15 @@ nlb_enable_zone() {
 }
 
 # trap: зона не должна остаться выключенной ни при ошибке, ни по Ctrl-C.
-trap 'nlb_enable_zone || true' EXIT INT TERM
+cleanup_on_exit() {
+  command -v load_stop >/dev/null && load_stop
+  nlb_enable_zone || true
+}
+trap cleanup_on_exit EXIT
+# Без явного exit обработчик INT/TERM продолжал прогон: прерванный тест
+# досчитывал отчёт и держал нагрузку. Сигнал должен завершать работу.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ "${METHOD}" == "nlb-disable" ]]; then
   nlb_detect
@@ -290,16 +314,20 @@ fi
 
 # Раскладка подов: namespace, под, узел, зона, фаза.
 pod_zone_table() {
-  local nodes_json
-  nodes_json="$(kubectl get nodes -o json)"
-  kubectl get pods -A -o json | jq -r --argjson nodes "${nodes_json}" '
-    ($nodes.items | INDEX(.metadata.name)
+  # JSON узлов передаётся файлом, а не аргументом: на восьми узлах он
+  # больше 128 КиБ, и jq --argjson падает с "Argument list too long".
+  local nodes_file
+  nodes_file="$(mktemp)"
+  kubectl get nodes -o json >"${nodes_file}"
+  kubectl get pods -A -o json | jq -r --slurpfile nodes "${nodes_file}" '
+    ($nodes[0].items | INDEX(.metadata.name)
      | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
     | .items[]
     | select(.metadata.namespace != "kube-system")
     | select(.metadata.deletionTimestamp == null)
     | [.metadata.namespace, .metadata.name, (.spec.nodeName // "-"),
        ($zones[.spec.nodeName // ""] // "-"), .status.phase] | @tsv'
+  rm -f "${nodes_file}"
 }
 
 zone_counts() {
@@ -413,23 +441,46 @@ db_hosts_json() {
 # "имя=зона/роль/состояние ..." — для snapshot и отчёта.
 pg_hosts() {
   pg_hosts_json |
-    jq -r '[.[] | "\(.name // .fqdn)=\(.zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
+    jq -r '[.[] | "\(.name // .fqdn)=\(.zone_id // .zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
 }
 
 redis_hosts() {
   redis_hosts_json |
-    jq -r '[.[] | "\(.name // .fqdn)=\(.zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
+    jq -r '[.[] | "\(.name // .fqdn)=\(.zone_id // .zoneId // .zone // "?")/\(.role // "?")/\(.health // "?")"] | join(" ")' 2>/dev/null || true
 }
 
 # Зона текущего мастера; пусто, если кластер не отвечает или роль не видна.
 db_master_zone() {
   db_hosts_json "$1" |
-    jq -r '[.[] | select(((.role // "") | ascii_upcase) == "MASTER") | (.zoneId // .zone // "")][0] // ""' 2>/dev/null || true
+    jq -r '[.[] | select(((.role // "") | ascii_upcase) == "MASTER") | (.zone_id // .zoneId // .zone // "")][0] // ""' 2>/dev/null || true
 }
 
 db_hosts_in_zone() {
   db_hosts_json "$1" |
-    jq -r --arg zone "$2" '[.[] | select((.zoneId // .zone // "") == $zone) | (.name // .fqdn // empty)] | join(",")' 2>/dev/null || true
+    jq -r --arg zone "$2" '[.[] | select((.zone_id // .zoneId // .zone // "") == $zone) | (.name // .fqdn // empty)] | join(",")' 2>/dev/null || true
+}
+
+# Узел успевает уйти в NotReady и вернуться, пока скрипт ждёт failover
+# managed-БД: основной цикл опроса стартует только после него. Наблюдения
+# фиксируются здесь, иначе отчёт теряет и отказ, и возврат узла.
+observe_node_transition() {
+  local now state status
+  now="$(elapsed)"
+  state="$(node_ready_state)"
+  if [[ -n "${state}" && "${state}" != "True" ]]; then
+    t_notready="${t_notready:-${now}}"
+  fi
+  if [[ "${state}" == "True" && -n "${t_notready:-}" && -z "${t_node_ready:-}" ]]; then
+    t_node_ready="${now}"
+    if [[ -z "${restore_action:-}" ]]; then
+      status="$(instance_status)"
+      if [[ "${status}" == "RUNNING" ]]; then
+        restore_action="started_by_node_group"
+      elif [[ -z "${status}" ]]; then
+        restore_action="recreated_by_node_group"
+      fi
+    fi
+  fi
 }
 
 wait_master_out_of_zone() {
@@ -446,6 +497,7 @@ wait_master_out_of_zone() {
       log "${label}: мастер теперь в ${zone}"
       return 0
     fi
+    observe_node_transition
     sleep 5
   done
   log "WARN: ${label}: мастер не вышел из ${ZONE} за ${DB_FAILOVER_TIMEOUT} с"
@@ -465,7 +517,7 @@ failover_db_masters() {
   else
     replica="$(pg_hosts_json | jq -r --arg zone "${ZONE}" '
       [.[] | select(((.role // "") | ascii_upcase) == "REPLICA")
-       | select((.zoneId // .zone // "") != $zone)
+       | select((.zone_id // .zoneId // .zone // "") != $zone)
        | select(((.health // "ALIVE") | ascii_upcase) == "ALIVE")
        | (.name // .fqdn // empty)][0] // empty' 2>/dev/null || true)"
     if [[ -z "${replica}" ]]; then
@@ -473,7 +525,7 @@ failover_db_masters() {
     else
       log "PostgreSQL: мастер в ${ZONE}, перевожу на ${replica}"
       if yc managed-postgresql cluster start-failover \
-        --cluster-name "${PG_CLUSTER}" --host "${replica}" >/dev/null 2>&1; then
+        --name "${PG_CLUSTER}" --host "${replica}" >/dev/null 2>&1; then
         wait_master_out_of_zone pg || true
       else
         log "WARN: PostgreSQL: start-failover завершился ошибкой"
@@ -490,7 +542,7 @@ failover_db_masters() {
       log "WARN: Valkey: мастер в ${ZONE}, но имя хоста не найдено"
     else
       log "Valkey: мастер в ${ZONE}, перевожу с хоста ${hosts}"
-      if yc managed-redis cluster start-failover --cluster-name "${REDIS_CLUSTER}" \
+      if yc managed-redis cluster start-failover --name "${REDIS_CLUSTER}" \
         --failover-type switch-from-hostnames --hostnames "${hosts}" >/dev/null 2>&1; then
         wait_master_out_of_zone redis || true
       else
@@ -556,6 +608,123 @@ if [[ -n "${SENTRY_URL_RESOLVED}" ]]; then
   fi
 fi
 
+# --- нагрузочная проба ------------------------------------------------------
+
+# DSN берём из Secret демо-клиента; переменная SENTRY_DSN_PERF важнее, чтобы
+# можно было стрелять в отдельный проект, не трогая демо.
+load_dsn_resolve() {
+  if [[ -n "${LOAD_DSN}" ]]; then
+    printf '%s' "${LOAD_DSN}"
+    return 0
+  fi
+  kubectl -n demo-python get secret sentry-dsn-python \
+    -o jsonpath='{.data.dsn}' 2>/dev/null | base64 -d 2>/dev/null || true
+}
+
+load_start() {
+  local dsn
+  if [[ "${LOAD_RPS}" == "0" ]]; then
+    log "Нагрузка отключена (--load-rps 0), в отчёте будет load.enabled=false"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 ||
+    { log "WARN: нет python3 — нагрузочная проба пропущена"; return 0; }
+  dsn="$(load_dsn_resolve)"
+  if [[ -z "${dsn}" ]]; then
+    log "WARN: нет DSN (Secret demo-python/sentry-dsn-python или SENTRY_DSN_PERF) — нагрузочная проба пропущена"
+    return 0
+  fi
+  LOAD_CSV="${REPORT_DIR}/load.csv"
+  python3 scripts/sentry-load-probe.py --dsn "${dsn}" --rate "${LOAD_RPS}" \
+    --out "${LOAD_CSV}" >"${REPORT_DIR}/load-probe.log" 2>&1 &
+  LOAD_PID=$!
+  sleep 2
+  if ! kill -0 "${LOAD_PID}" 2>/dev/null; then
+    log "WARN: нагрузочная проба не запустилась — см. load-probe.log"
+    LOAD_PID=""
+    return 0
+  fi
+  # Проба на неверный DSN или на чужой порт получает 403/404 и пишет их как
+  # обычные ответы: в сводке это «0 принято и 0 ошибок», то есть тихий ноль.
+  # Поэтому первый ответ проверяем сразу и говорим, что видим.
+  sleep 3
+  local first_status
+  first_status="$(sed -n '2p' "${LOAD_CSV}" 2>/dev/null | cut -d, -f2)"
+  if [[ -n "${first_status}" && "${first_status}" != 2* ]]; then
+    log "WARN: проба получает HTTP ${first_status} вместо 2xx — проверьте DSN и порт (write в load.csv)"
+  fi
+  log "Нагрузка: ${LOAD_RPS} событий/с, лог в ${LOAD_CSV}"
+}
+
+load_stop() {
+  [[ -n "${LOAD_PID}" ]] || return 0
+  kill -TERM "${LOAD_PID}" 2>/dev/null || true
+  # Ждём не больше 15 с: проба спит шагами по 0.2 с и завершается сразу.
+  for _ in $(seq 1 75); do
+    kill -0 "${LOAD_PID}" 2>/dev/null || break
+    sleep 0.2
+  done
+  wait "${LOAD_PID}" 2>/dev/null || true
+  LOAD_PID=""
+}
+
+# Сводка по фазам «до / во время / после». Границы — абсолютные epoch-секунды.
+load_summary_json() {
+  local before_end during_end after_end
+  [[ -n "${LOAD_CSV}" && -s "${LOAD_CSV}" ]] || { echo '{"enabled": false}'; return 0; }
+  before_end=$(( START_EPOCH + ${t_isolated:-0} ))
+  during_end=$(( START_EPOCH + ${t_data_stabilized:-${t_node_ready:-${t_sentry_ok:-$(elapsed)}}} ))
+  after_end="$(tail -1 "${LOAD_CSV}" | cut -d, -f1)"
+  python3 scripts/load-summary.py "${LOAD_CSV}" \
+    --before-end "${before_end}" \
+    --during-start "${before_end}" \
+    --during-end "${during_end}" \
+    --after-end "${after_end}" 2>/dev/null |
+    jq --argjson target "${LOAD_RPS}" '. + {enabled: true, target_rps: $target}' 2>/dev/null ||
+    echo '{"enabled": false}'
+}
+
+# --- алерты vmalert ---------------------------------------------------------
+
+# Что видит дежурный: какие алерты открылись и закрылись за время теста.
+# Алeрты читаются с vmalert через API сервиса; если vmalert недоступен, шаг
+# пропускается — отчёт не должен падать из-за мониторинга.
+ALERTS_LOG=""
+alerts_poll() {
+  [[ -n "${ALERTS_LOG}" ]] || return 0
+  local svc port payload names
+  svc="$(kubectl -n vmks get svc -o json 2>/dev/null |
+    jq -r '[.items[].metadata.name | select(test("vmalert"))][0] // empty')"
+  [[ -n "${svc}" ]] || return 0
+  port="$(kubectl -n vmks get svc "${svc}" -o jsonpath='{.spec.ports[0].port}' 2>/dev/null || true)"
+  [[ -n "${port}" ]] || return 0
+  payload="$(kubectl get --raw \
+    "/api/v1/namespaces/vmks/services/${svc}:${port}/proxy/api/v1/alerts" 2>/dev/null || true)"
+  [[ -n "${payload}" ]] || return 0
+  names="$(jq -r '[.data.alerts[]? | select(.state == "firing") | .labels.alertname]
+                  | unique | join(",")' <<<"${payload}" 2>/dev/null || true)"
+  printf '%s\t%s\n' "$(date +%s)" "${names}" >>"${ALERTS_LOG}" 2>/dev/null || true
+}
+
+# Сводка: имя алерта, когда впервые и последний раз видели firing.
+alerts_json() {
+  [[ -n "${ALERTS_LOG}" && -s "${ALERTS_LOG}" ]] || { echo '[]'; return 0; }
+  awk -F'\t' -v start="${START_EPOCH}" '
+    { for (i = 1; i <= split($2, a, ","); i++) {
+        if (a[i] == "") continue
+        if (!(a[i] in first)) first[a[i]] = $1
+        last[a[i]] = $1
+      } }
+    END {
+      printf "["
+      sep = ""
+      for (name in first)
+        { printf "%s{\"name\":\"%s\",\"first_s\":%d,\"last_s\":%d}", sep, name, first[name] - start, last[name] - start
+          sep = "," }
+      printf "]"
+    }' "${ALERTS_LOG}"
+}
+
 snapshot() {
   local file="$1"
   {
@@ -582,14 +751,16 @@ snapshot() {
 
 # Раскладка одного набора подов по зонам: "ru-central1-a=1 ru-central1-d=1 ..."
 spread_counts() {
-  local namespace="$1" selector="$2" nodes_json
-  nodes_json="$(kubectl get nodes -o json 2>/dev/null)"
+  local namespace="$1" selector="$2" nodes_file
+  nodes_file="$(mktemp)"
+  kubectl get nodes -o json >"${nodes_file}" 2>/dev/null
   kubectl -n "${namespace}" get pods -l "${selector}" -o json 2>/dev/null |
-    jq -r --argjson nodes "${nodes_json}" '
-      ($nodes.items | INDEX(.metadata.name)
+    jq -r --slurpfile nodes "${nodes_file}" '
+      ($nodes[0].items | INDEX(.metadata.name)
        | map_values(.metadata.labels["topology.kubernetes.io/zone"])) as $zones
       | [.items[] | ($zones[.spec.nodeName // ""] // "?")]
       | group_by(.) | map("\(.[0])=\(length)") | join(" ")' 2>/dev/null || true
+  rm -f "${nodes_file}"
 }
 
 warn_spread() {
@@ -693,6 +864,7 @@ mkdir -p "${REPORT_DIR}"
 REPORT_MD="${REPORT_DIR}/report.md"
 REPORT_JSON="${REPORT_DIR}/report.json"
 LOG="${REPORT_DIR}/snapshot.log"
+ALERTS_LOG="${REPORT_DIR}/alerts.tsv"
 
 : >"${LOG}"
 STARTED_AT="$(date -u +%FT%TZ)"
@@ -704,6 +876,7 @@ elapsed() {
 log "Отчёт: ${REPORT_DIR}"
 log "Снимаю состояние до отказа"
 snapshot "${LOG}"
+alerts_poll
 
 ch_before="$(ch_alive_replicas || true)"
 pg_before="$(pg_hosts || true)"
@@ -734,6 +907,10 @@ mapfile -t pods_before_node < <(
              | "\(.metadata.namespace)/\(.metadata.name)"'
   done | sort -u
 )
+
+# Нагрузка стартует до изоляции: окно «до» нужно как база, чтобы просадка
+# приёма на отказе была видна относительно неё, а не абсолютных чисел.
+load_start
 
 # --- изоляция зоны через iptables -------------------------------------------
 
@@ -791,11 +968,19 @@ if [[ "${METHOD}" == "nlb-disable" && "${WAIT_TIMEOUT}" -le "${NLB_HOLD}" ]]; th
 fi
 
 t_isolated="$(elapsed)"
+# Объявлен до ветки stop: в остальных режимах ВМ не останавливается.
+t_stopped=""
+# Кто вернёт узел, решается в цикле; значение читается в отчёте.
+restore_action=""
 nlb_deadline=0
 if [[ "${METHOD}" == "stop" ]]; then
   log "Останавливаю ВМ ${instance_id} (узел ${NODE}, зона ${ZONE})"
   yc compute instance stop --id "${instance_id}" >/dev/null 2>&1 ||
     die "yc compute instance stop завершился ошибкой — проверьте ВМ ${instance_id}"
+  # stop синхронный: к этому моменту ВМ уже STOPPED. Иначе, пока идёт
+  # failover managed-БД, группа узлов успевает поднять ВМ, и опрос в цикле
+  # видит её снова RUNNING — в отчёте остаётся «ВМ остановлена —».
+  t_stopped="$(elapsed)"
 
   log "Увожу мастер PostgreSQL и Valkey из зоны ${ZONE}"
   failover_db_masters
@@ -807,11 +992,11 @@ else
   apply_zone_drop
 fi
 
-t_notready=""
-t_stopped=""
+# Значения могли быть сняты во время failover managed-БД — не затираем.
+t_notready="${t_notready:-}"
 t_sentry_fail=""
 t_ch_degraded=""
-t_node_ready=""
+t_node_ready="${t_node_ready:-}"
 t_pods_running=""
 t_sentry_ok=""
 t_kafka_degraded=""
@@ -850,12 +1035,21 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_notready="${now}"
   fi
 
-  if [[ -z "${t_stopped}" && "${METHOD}" == "stop" ]]; then
+  if [[ -z "${t_stopped:-}" && "${METHOD}" == "stop" ]]; then
     status="$(instance_status)"
     # Пустой статус — ВМ уже удалена и пересоздаётся группой узлов.
     if [[ "${status}" == "STOPPED" || -z "${status}" ]]; then
       t_stopped="${now}"
     fi
+  fi
+
+  # Узел поднялся раньше первого опроса (failover занял больше времени, чем
+  # перезапуск ВМ): отказа мы не видели, но прогон должен завершиться, а не
+  # ждать --wait-timeout.
+  if [[ "${METHOD}" == "stop" && -z "${t_notready}" && "${node_state}" == "True" ]]; then
+    log "WARN: узел снова Ready до первого опроса — NotReady не наблюдался"
+    t_notready="${now}"
+    t_node_ready="${t_node_ready:-${now}}"
   fi
 
   code="$(sentry_status)"
@@ -883,15 +1077,30 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_kafka_ok="${now}"
   fi
 
-  if [[ "${zone_ready}" -ge 1 && -z "${t_pods_running}" ]] && node_pods_recovered; then
+  # «Поды вернулись» считается только после того, как отказ уже зафиксирован:
+  # в режиме drop до eviction поды зоны ещё Running, и без этой проверки
+  # отчёт показывал восстановление раньше отказа.
+  if [[ -n "${t_node_ready}" && "${zone_ready}" -ge 1 && -z "${t_pods_running}" ]] &&
+     node_pods_recovered; then
     t_pods_running="${now}"
   fi
+  alerts_poll
   # Узел вернулся сам или его пересоздала группа узлов под тем же именем;
   # если имя сменилось, считаем зону восстановленной, когда в ней снова
   # столько же Ready-узлов, сколько было до отказа.
   if [[ -z "${t_node_ready}" && -n "${t_notready}" ]] &&
      { [[ "${node_state}" == "True" ]] || [[ "${zone_ready}" -ge "${nodes_in_zone_before}" ]]; }; then
     t_node_ready="${now}"
+    # Кто вернул узел: в stop это делает node group. Тот же instance id со
+    # статусом RUNNING — ВМ запустили заново, пустой статус — пересоздали.
+    if [[ "${METHOD}" == "stop" && -z "${restore_action}" ]]; then
+      status="$(instance_status)"
+      if [[ "${status}" == "RUNNING" ]]; then
+        restore_action="started_by_node_group"
+      elif [[ -z "${status}" ]]; then
+        restore_action="recreated_by_node_group"
+      fi
+    fi
   fi
 
   ur="$(kafka_under_replicated || true)"
@@ -962,6 +1171,13 @@ elif [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
     fi
     sleep "${POLL_INTERVAL}"
   done
+else
+  # Узел вернулся сам (stop — группа узлов, drop — таймер изоляции).
+  if [[ "${METHOD}" == "drop" && -n "${t_node_ready}" ]]; then
+    restore_action="drop_timeout"
+  else
+    restore_action="${pre_restore_action:-none}"
+  fi
 fi
 
 # После возврата узла данные ещё догоняют: рестартнувшая реплика ClickHouse
@@ -998,6 +1214,14 @@ if [[ -n "${t_node_ready}" ]]; then
   fi
 fi
 
+# Окно «после» должно быть непустым: держим нагрузку ещё 30 с после
+# стабилизации данных, затем останавливаем пробу.
+if [[ -n "${LOAD_PID}" ]]; then
+  log "Нагрузка после восстановления: жду 30 с, затем останавливаю пробу"
+  sleep 30
+  load_stop
+fi
+
 # Снимаем метки и DaemonSet сразу: в режиме drop к этому моменту таймер уже
 # вернул правила, в режиме stop они и не ставились.
 if [[ "${METHOD}" == "drop" ]]; then
@@ -1026,6 +1250,12 @@ if [[ "${pending_count:-0}" -gt 0 && -n "${t_node_ready}" ]]; then
 fi
 pending_md="$(jq -r '.[] | "| `\(.pod)` | \(.reason) | \(.message | gsub("\\|"; "/")) |"' <<<"${pending_reasons}" 2>/dev/null || true)"
 [[ -n "${pending_md}" ]] || pending_md="| — | — | — |"
+load_json="$(load_summary_json)"
+alerts_timeline="$(alerts_json)"
+alerts_md="$(jq -r 'if length == 0 then "| — | — | — |" else (.[] | "| `\(.name)` | \(.first_s) | \(.last_s) |") end' <<<"${alerts_timeline}" 2>/dev/null || echo '| — | — | — |')"
+load_md="$(jq -r 'if .enabled then
+  "| До отказа | \(.before.accepted_rps) | \(.before.p99_ms) | \(.before.share_429) | \(.before.share_errors) |\n| Во время отказа | \(.during.accepted_rps) | \(.during.p99_ms) | \(.during.share_429) | \(.during.share_errors) |\n| После восстановления | \(.after.accepted_rps) | \(.after.p99_ms) | \(.after.share_429) | \(.after.share_errors) |"
+else "| — | — | — | — | — |" end' <<<"${load_json}" 2>/dev/null || echo '| — | — | — | — |')"
 finished_at="$(date -u +%FT%TZ)"
 duration="$(elapsed)"
 
@@ -1052,6 +1282,8 @@ cat >"${REPORT_JSON}" <<EOF
     }
   },
   "pending_reasons": ${pending_reasons},
+  "load": ${load_json},
+  "alerts": ${alerts_timeline},
   "timings_s": {
     "not_ready": ${t_notready:-null},
     "instance_stopped": ${t_stopped:-null},
@@ -1141,6 +1373,16 @@ cat >"${REPORT_MD}" <<EOF
 
 Сырые снимки состояния — в [snapshot.log](snapshot.log).
 
+## Влияние на приём событий
+
+Нагрузочная проба шлёт события в Sentry с заданным темпом и считает ответы
+ingest-endpoint: 2xx — событие принято, 429 — rate limit, 0/5xx — ошибка или
+обрыв. Это то, что видит клиент, в отличие от состояния подов.
+
+| Фаза | Принято, соб/с | p99, мс | Доля 429 | Доля ошибок |
+|---|---|---|---|---|
+${load_md}
+
 ## Pending-поды после возврата узла
 
 Поды, которые были на отключаемых узлах, но остались в \`Pending\`. Причина
@@ -1151,6 +1393,16 @@ cat >"${REPORT_MD}" <<EOF
 | Под | Причина | Сообщение |
 |---|---|---|
 ${pending_md}
+
+## Алерты за прогон
+
+Алерты читаются с vmalert `/api/v1/alerts` на каждом опросе. Пустая таблица —
+за прогон не было ни одного firing-алерта; это тоже результат: просадка
+приёма, не поднявшая алерт, остаётся незамеченной для дежурного.
+
+| Алерт | Впервые, с от старта | Последний раз, с от старта |
+|---|---|---|
+${alerts_md}
 
 ## Вывод
 
