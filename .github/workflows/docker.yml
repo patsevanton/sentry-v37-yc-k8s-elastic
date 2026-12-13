@@ -24,11 +24,16 @@ jobs:
           git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
           git checkout --force -B "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
+      # Имя переменной важно: semantic-release добавляет префикс
+      # "x-access-token:" (токен уходит паролем) только для GITHUB_TOKEN,
+      # а для GH_TOKEN подставляет токен в логин, и git push падает с
+      # "remote: Invalid username or token."
+      # (https://github.com/semantic-release/semantic-release/blob/v23.0.8/lib/get-git-auth-url.js).
       - name: Create Semver Release
         id: semver
         uses: huggingface/semver-release-action@latest
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Print version and tag
         run: |
