@@ -317,8 +317,9 @@ kube-state-metrics:
   # Две реплики: с одной отказ узла или зоны с этим подом останавливает все
   # kube_* целиком, и в отчётах по отказам пропадают Pending поды, рестарты
   # контейнеров и состояние объектов Sentry, ClickHouse, Kafka и Keeper.
-  # Это HA без шардинга: каждый ряд приходит дважды с разным instance,
-  # dedup его не схлопывает — sum()/count() по kube_* посчитают дважды.
+  # Это HA без шардинга, поэтому instance снимается relabel'ом ниже: без него
+  # ряды двух подов различаются, dedup их не схлопывает, и sum()/count()
+  # по kube_* считают объекты дважды.
   replicas: 2
   tolerations:
     - key: node.kubernetes.io/not-ready
@@ -349,6 +350,24 @@ kube-state-metrics:
     limits:
       cpu: 100m
       memory: 128Mi
+  # Массив endpoints заменяется целиком, поэтому port и honorLabels повторяют
+  # дефолты чарта, а его labeldrop (uid|container_id|image_id) расширен
+  # на instance.
+  # instance — это pod IP цели: у двух реплик он разный, а дедупликация
+  # VictoriaMetrics схлопывает только ряды с идентичными лейблами.
+  # Без labeldrop instance каждый kube_* приходит двумя сериями, dedup
+  # оставляет обе, и sum()/count() по ним считают объекты дважды.
+  # Self-метрики KSM (kube_state_metrics_*, process, http_request_*) живут
+  # на телеметрии-порту 8081 и здесь не скрейпятся, поэтому счётчики
+  # двух процессов не смешиваются.
+  vmScrape:
+    spec:
+      endpoints:
+        - port: http
+          honorLabels: true
+          metricRelabelConfigs:
+            - action: labeldrop
+              regex: (uid|container_id|image_id|instance)
 
 prometheus-node-exporter:
   priorityClassName: vmks-critical
