@@ -233,6 +233,17 @@ vmagent:
     scrapeInterval: 20s
     podDisruptionBudget:
       minAvailable: 1
+    # DoNotSchedule, а не ScheduleAnyway: PDB защищает от drain, а не от
+    # отказа зоны. У vmagent нет PVC, под пересоздаётся в живой зоне, поэтому
+    # жёсткий spread ничего не блокирует, зато не даёт планировщику собрать
+    # обе реплики в одной зоне и потерять сбор метрик вместе с ней.
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: vmagent
     resources:
       requests:
         cpu: 100m
@@ -303,6 +314,12 @@ alertmanager:
 
 kube-state-metrics:
   priorityClassName: vmks-critical
+  # Две реплики: с одной отказ узла или зоны с этим подом останавливает все
+  # kube_* целиком, и в отчётах по отказам пропадают Pending поды, рестарты
+  # контейнеров и состояние объектов Sentry, ClickHouse, Kafka и Keeper.
+  # Это HA без шардинга: каждый ряд приходит дважды с разным instance,
+  # dedup его не схлопывает — sum()/count() по kube_* посчитают дважды.
+  replicas: 2
   tolerations:
     - key: node.kubernetes.io/not-ready
       operator: Exists
@@ -312,6 +329,19 @@ kube-state-metrics:
       operator: Exists
       effect: NoExecute
       tolerationSeconds: 15
+  # В сабчарте kube-state-metrics 9.1 ключ — обычный объект spec PDB
+  # (шаблон рендерится по `if .Values.podDisruptionBudget`), а не
+  # `podDisruptionBudget.enabled`, как в других сабчартах стека.
+  podDisruptionBudget:
+    minAvailable: 1
+  # DoNotSchedule: PVC нет, под пересоздаётся в живой зоне.
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: kube-state-metrics
   resources:
     requests:
       cpu: 10m
