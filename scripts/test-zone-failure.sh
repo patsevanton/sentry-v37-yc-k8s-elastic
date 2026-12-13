@@ -706,11 +706,15 @@ alerts_poll() {
   printf '%s\t%s\n' "$(date +%s)" "${names}" >>"${ALERTS_LOG}" 2>/dev/null || true
 }
 
-# Сводка: имя алерта, когда впервые и последний раз видели firing.
+# Сводка: имя алерта, когда впервые и последний раз видели firing, открылся ли
+# он до изоляции зоны (то есть был шумом стенда, а не следствием отказа) и
+# закрылся ли за прогон. Алерт, который был firing на последнем опросе,
+# закрытия не дождался — окно теста кончилось раньше.
 alerts_json() {
   [[ -n "${ALERTS_LOG}" && -s "${ALERTS_LOG}" ]] || { echo '[]'; return 0; }
-  awk -F'\t' -v start="${START_EPOCH}" '
-    { for (i = 1; i <= split($2, a, ","); i++) {
+  awk -F'\t' -v start="${START_EPOCH}" -v isolated="${t_isolated:-0}" '
+    { last_poll = $1
+      for (i = 1; i <= split($2, a, ","); i++) {
         if (a[i] == "") continue
         if (!(a[i] in first)) first[a[i]] = $1
         last[a[i]] = $1
@@ -718,9 +722,12 @@ alerts_json() {
     END {
       printf "["
       sep = ""
-      for (name in first)
-        { printf "%s{\"name\":\"%s\",\"first_s\":%d,\"last_s\":%d}", sep, name, first[name] - start, last[name] - start
-          sep = "," }
+      for (name in first) {
+        pre = (first[name] - start < isolated) ? "true" : "false"
+        active = (last[name] >= last_poll) ? "true" : "false"
+        printf "%s{\"name\":\"%s\",\"first_s\":%d,\"last_s\":%d,\"pre_existing\":%s,\"active_at_end\":%s}", sep, name, first[name] - start, last[name] - start, pre, active
+        sep = ","
+      }
       printf "]"
     }' "${ALERTS_LOG}"
 }
@@ -1252,7 +1259,7 @@ pending_md="$(jq -r '.[] | "| `\(.pod)` | \(.reason) | \(.message | gsub("\\|"; 
 [[ -n "${pending_md}" ]] || pending_md="| — | — | — |"
 load_json="$(load_summary_json)"
 alerts_timeline="$(alerts_json)"
-alerts_md="$(jq -r 'if length == 0 then "| — | — | — |" else (.[] | "| `\(.name)` | \(.first_s) | \(.last_s) |") end' <<<"${alerts_timeline}" 2>/dev/null || echo '| — | — | — |')"
+alerts_md="$(jq -r 'if length == 0 then "| — | — | — | — |" else (.[] | "| `\(.name)` | \(.first_s) | \(if .active_at_end then "не закрылся за прогон" else "\(.last_s)" end) | \(if .pre_existing then "да" else "нет" end) |") end' <<<"${alerts_timeline}" 2>/dev/null || echo '| — | — | — | — |')"
 load_md="$(jq -r 'if .enabled then
   "| До отказа | \(.before.accepted_rps) | \(.before.p99_ms) | \(.before.share_429) | \(.before.share_errors) |\n| Во время отказа | \(.during.accepted_rps) | \(.during.p99_ms) | \(.during.share_429) | \(.during.share_errors) |\n| После восстановления | \(.after.accepted_rps) | \(.after.p99_ms) | \(.after.share_429) | \(.after.share_errors) |"
 else "| — | — | — | — | — |" end' <<<"${load_json}" 2>/dev/null || echo '| — | — | — | — |')"
@@ -1400,8 +1407,13 @@ ${pending_md}
 за прогон не было ни одного firing-алерта; это тоже результат: просадка
 приёма, не поднявшая алерт, остаётся незамеченной для дежурного.
 
-| Алерт | Впервые, с от старта | Последний раз, с от старта |
-|---|---|---|
+Колонка «до изоляции» отделяет шум стенда от следствия отказа: `InfoInhibitor`
+и `RecordingRulesNoData` поднимаются сами по себе и в отчёте не должны
+читаться как реакция на потерю зоны. «Не закрылся за прогон» значит, что алерт
+был firing на последнем опросе — тест кончился раньше, чем он закрылся.
+
+| Алерт | Открылся, с от старта | Закрылся, с от старта | Был firing до изоляции |
+|---|---|---|---|
 ${alerts_md}
 
 ## Вывод
