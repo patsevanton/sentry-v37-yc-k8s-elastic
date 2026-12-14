@@ -82,12 +82,14 @@ vmcluster:
       # minAvailable: 2 не даёт потерять кворум при drain.
       podDisruptionBudget:
         minAvailable: 2
-      # ScheduleAnyway, а не DoNotSchedule: зона E стартует с одного узла, и
-      # жёсткое требование оставило бы vmstorage в Pending.
+      # DoNotSchedule, как у остальных кластерных компонентов: жёсткий spread
+      # держит ровно 1/1/1. При replicationFactor 3 потеря зоны оставляет
+      # кворум 2/3 и запись продолжается, а под потерянной зоны ждёт её
+      # возврата — PVC зональный, уехать в другую зону он всё равно не может.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: vmstorage
@@ -141,10 +143,14 @@ vmcluster:
           tolerationSeconds: 15
       podDisruptionBudget:
         minAvailable: 2
+      # Жёсткий spread: третья реплика держится в третьей зоне, а не
+      # подселяется ко второй при дефиците ресурсов. Плата — под потерянной
+      # зоны остаётся Pending до возврата узлов: полный состав запросов
+      # возможен только при трёх живых зонах.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: vmselect
@@ -193,10 +199,13 @@ vmcluster:
           tolerationSeconds: 15
       podDisruptionBudget:
         minAvailable: 1
+      # DoNotSchedule и здесь: две реплики дают 1/1/0, третья зона остаётся
+      # пустой. Мягкий spread мог бы собрать обе в одной зоне при дефиците
+      # ресурсов, и отказ этой зоны уносил бы весь приём метрик.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: vminsert

@@ -156,24 +156,48 @@
 
 ## Зоны доступности стенда
 
+Факты о размещении — зоны, квоты, профили нод, размеры дисков и томов —
+живут только здесь. README их не повторяет: он статья для читателя, а не
+справочник для агента.
+
 - Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
-  (`k8s-node-group-a/d/e` в `k8s.tf`). Зона `ru-central1-b` не работает,
-  в `ru-central1-f` не хватает свободных ресурсов.
+  (`k8s-node-group-a/d/e` в `k8s.tf`), по одной node group на зону. Зона
+  `ru-central1-b` не работает, в `ru-central1-f` не хватает свободных
+  ресурсов.
+- Узел: 16 vCPU, 64 GiB RAM, boot-диск `network-ssd` 50 GiB, `preemptible`.
+  Autoscale: A — 3–4 (старт 4), D — 3–4 (старт 4), E — 2–2.
+- Квоты зон в `ru-cloud`: A и D — 96 vCPU, 256 GiB RAM, 400 GiB SSD; E —
+  `compute.instanceCores.count.ru-central1-e` = 32 vCPU, 256 GiB RAM,
+  400 GiB SSD. Отсюда `max = 4` в A и D (4 × 16 = 64 vCPU, 4 × 64 = 256 GiB,
+  200 GiB boot + ~173 GiB томов = ~373 GiB SSD) и `max = 2` в E (2 × 16 = 32
+  vCPU — квота выбирается целиком). Запрос на 64 vCPU для E
+  (`atd7rv89qt836ti0q8r8` от 2026-12-08) в обработке: после согласования —
+  `max = 4` в `k8s-node-group-e`, четыре узла для E в
+  `scripts/check-quotas.sh` и правка этого раздела.
+- Квоты managed-баз (уровень облака): `mdb.clusters.count` — 16 (нужно 2),
+  `mdb.cpu.count` — 32 (нужно 24), `mdb.memory.size` — 128 GiB (нужно 96),
+  `mdb.ssd.size` — 4 TiB (нужно 192 GiB). 24 vCPU — это Managed PostgreSQL
+  `s2.small` (3 × 4 vCPU) плюс Valkey `hm3-c4-m16` (3 × 4 vCPU), запас 8;
+  ниже 24 `terraform apply` падает на создании Valkey после Kubernetes и
+  PostgreSQL. Расчёт — `scripts/check-quotas.sh`, запускать до `apply`.
+- Тома на зону, все `network-ssd`: брокер Kafka 100 GiB, контроллер Kafka
+  10 GiB, реплика ClickHouse 40 GiB, Keeper 10 GiB, vmstorage 10 GiB,
+  vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB, taskbroker и
+  symbolicator Sentry по 1 GiB — около 173 GiB сверх boot-дисков узлов.
+- Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB, диск 32 GiB SSD), три
+  хоста в A, D и E: мастер и две реплики.
+- Managed Valkey 9.1 — `hm3-c4-m16` (4 vCPU / 16 GiB на хост, диск 32 GiB
+  SSD), три хоста в A, D и E, persistence off, `ALLKEYS_LRU`.
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
   `topologySpreadConstraints` (`DoNotSchedule`), см. §10 README и
-  `scripts/test-zone-failure.sh`.
-- Узлы в A, D и E — 16 vCPU, 64 GiB RAM, диск `network-ssd` 50 GiB; autoscale
-  3–4 узла в A и D (старт 4) и 2 в E. Квоты A и D — 96 vCPU и 256 GiB, в E
-  `compute.instanceCores.count.ru-central1-e` = 32 vCPU, этого хватает на два
-  узла по 16. Запрос на 64 vCPU для E (atd7rv89qt836ti0q8r8 от 2026-12-08) в
-  обработке — после согласования поднять E до 3–4 узлов. Узлы preemptible;
-  тома ClickHouse и Keeper создаются в `yc-network-ssd`.
-- Managed PostgreSQL и Valkey размещены в A, D и E (по три хоста: мастер и две
-  реплики). Kafka живёт в кластере
-  (Strimzi) и занимает SSD-тома в пулах A/D/E. Хранение в Kafka ограничено
-  (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию):
-  демо-клиенты шлют события круглосуточно, и с дефолтными 7 днями тома
-  брокеров переполняются; сейчас диск брокера — 100 GiB.
+  `scripts/test-zone-failure.sh`. Тем же способом разложены vmstorage (3 →
+  1/1/1), vmselect (3 → 1/1/1), vminsert (2 → 1/1/0), vmagent и
+  kube-state-metrics (по 2 в разных зонах). Цена жёсткого spread — под
+  потерянной зоны ждёт её возврата; у vmstorage PVC ещё и зональный.
+- Kafka живёт в кластере (Strimzi) и занимает SSD-тома в пулах A/D/E.
+  Хранение ограничено (`log.retention.hours=24`, `log.retention.bytes=512 MiB`
+  на партицию): демо-клиенты шлют события круглосуточно, и с дефолтными
+  7 днями тома брокеров переполняются; сейчас диск брокера — 100 GiB.
 
 ## References / Полезные ссылки
 
