@@ -374,6 +374,14 @@ kube-state-metrics:
       endpoints:
         - port: http
           honorLabels: true
+          # pod — лейбл цели (имя пода KSM), его vmagent ставит по
+          # kubernetes_sd; у двух реплик он разный, и dedup не схлопывает
+          # ряды. Снимаем его на уровне цели (relabelConfigs), а не
+          # metricRelabelConfigs: у метрик kube_* лейбл pod — это
+          # описываемый под, его терять нельзя.
+          relabelConfigs:
+            - action: labeldrop
+              regex: pod
           metricRelabelConfigs:
             - action: labeldrop
               regex: (uid|container_id|image_id|instance)
