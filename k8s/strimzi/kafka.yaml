@@ -130,8 +130,8 @@ metadata:
   namespace: kafka
 spec:
   kafka:
-    version: 4.3.2
-    metadataVersion: 4.3-IV0
+    version: 4.4.0
+    metadataVersion: 4.4-IV2
     # broker.rack по зоне: без него Kafka раскладывает реплики партиций
     # случайно и может положить все три копии в одну зону. На стенде A/D/E
     # это сводит RF=3 на нет: отказ зоны уносит все реплики партиции.

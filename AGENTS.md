@@ -12,7 +12,7 @@
 | PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
 | Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
-| Kafka | Strimzi 1.3.1 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
+| Kafka | Strimzi 1.4.0 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
 | Monitoring | VictoriaMetrics K8s Stack v0.100.2 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
@@ -67,7 +67,7 @@
 - `terraform output -raw ingress_public_ip` — получить внешний IP ingress
 - `terraform output -raw monitoring_api_key` — получить API-ключ мониторинга (sensitive)
 - `kubectl apply -f k8s/secret-yc-monitoring-api-key.yaml` — создать K8S Secret с bearer-токеном мониторинга
-- `helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator --version 1.3.1 -n strimzi --set watchAnyNamespace=true --wait --timeout=10m` — установка оператора Strimzi
+- `helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator --version 1.4.0 -n strimzi --set watchAnyNamespace=true --wait --timeout=10m` — установка оператора Strimzi
 - `kubectl -n kafka get kafka kafka-cluster` — проверка кластера Kafka (READY=True, KRaft)
 - `kubectl -n kafka get pods` — проверка подов Kafka
 - `kubectl apply -f k8s/strimzi/kafka.yaml -f k8s/strimzi/kafka-user.yaml -f k8s/strimzi/kafka-pdb.yaml` — применить Kafka, пользователя и PDB
@@ -201,6 +201,6 @@
 
 ## References / Полезные ссылки
 
-- Документация Strimzi 1.3.1: https://strimzi.io/docs/operators/1.3.1/deploying
+- Документация Strimzi 1.4.0: https://strimzi.io/docs/operators/1.4.0/deploying
 - Метрики Kafka Exporter: https://github.com/danielqsj/kafka_exporter#metrics
 - Спецификация метрик Yandex Managed Kubernetes: https://github.com/yandex-cloud/docs/blob/master/ru/_includes/monitoring/metrics-ref/managed-kubernetes.md

@@ -353,7 +353,7 @@ helm repo add strimzi https://strimzi.io/charts/
 helm repo update
 kubectl create namespace strimzi
 helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator \
-  --version 1.3.1 \
+  --version 1.4.0 \
   -n strimzi \
   --set watchAnyNamespace=true \
   --wait --timeout=10m
