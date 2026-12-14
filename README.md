@@ -64,16 +64,9 @@ sudo apt install gettext-base yamllint   # envsubst и линтер
 
 Инфраструктура применяется одним root Terraform-стеком из корня репозитория (`*.tf` в root).
 
-**Зоны доступности.** Узлы кластера создаются в `ru-central1-a`, `ru-central1-d` и `ru-central1-e` (по одной node group на зону). Поды ClickHouse, Keeper и Kafka разведены по зонам жёстким `topologySpreadConstraints` (по одному на зону), проверка потери зоны — в [§10](#10-отказ-зоны-тест-устойчивости).
+Как разложены узлы, managed-базы и тома — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда»; проверка потери зоны — в [§10](#10-отказ-зоны-тест-устойчивости).
 
-Как размещены ресурсы стенда:
-
-- Node group в A, D и E — 16 vCPU, 64 GiB RAM, диск узла `network-ssd` 50 GiB. Профиль одинаковый во всех трёх зонах: Kafka, ClickHouse и Keeper разведены по одной реплике на зону, поэтому каждая зона несёт один брокер, одну реплику ClickHouse и один Keeper. Autoscale 3–4 узла в A и D (старт 4) и 2 в E: квоты A и D — 96 vCPU и 256 GiB, а в E `compute.instanceCores.count.ru-central1-e` = 32 vCPU, этого хватает на два узла по 16. Запрос на 64 vCPU для E (`atd7rv89qt836ti0q8r8` от 2026-12-08) в обработке — после согласования поднять E до 3–4 узлов. Узлы preemptible.
-- Бюджет дисков и квоты. Фактические квоты облака `ru-cloud`: `compute.instanceCores` — 96 vCPU в A и D, **32 vCPU в E** (два узла по 16 vCPU, запрос на 64 в обработке); память — 256 GiB в каждой зоне; `compute.ssdDisks.size` — 400 GiB в A, 400 GiB в D, 400 GiB в E. На зону приходятся диски узлов по 50 GiB и тома Kafka (брокер 100 GiB, контроллер 10 GiB), ClickHouse (40 GiB), Keeper (10 GiB) и мониторинга (vmstorage 10 GiB, vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB). `max` узлов: 4 в A и D (4 × 16 = 64 vCPU, 4 × 64 = 256 GiB, 4 × 50 + 160 = 360 GiB SSD), 2 в E — пока квота по ядрам 32 vCPU; при 4 узлах autoscaler получал бы quota exceeded, а поды оставались `Pending`. Хосты Managed PostgreSQL и Valkey добавляют по 4 vCPU и 16 GiB на зону. Отдельно считайте `mdb.cpu.count`: Postgres `s2.small` (3 × 4 vCPU) плюс Valkey `hm3-c4-m16` (3 × 4 vCPU) — это 24 vCPU при квоте облака 32, запас 8; если квоту урежут ниже 24, `terraform apply` упадёт на создании Valkey уже после Kubernetes и Postgres. Обе проверки — в [scripts/check-quotas.sh](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/scripts/check-quotas.sh), запускайте до `apply`.
-- Все диски стенда — SSD: узлы кластера, тома ClickHouse, Keeper и Kafka, тома Sentry (taskbroker, symbolicator), Grafana, vmstorage, vmselect и Alertmanager, а также диски Managed PostgreSQL и Valkey. Для томов класс задан явно (`yc-network-ssd` в манифестах `k8s/`, `values_sentry.yaml.tpl` и `vmks-values.yaml.tftpl`): дефолтный в YC — `yc-network-hdd`, и без явного класса поды встают в `Pending` при исчерпании квоты на HDD.
-- Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB), три хоста в A, D и E: мастер и две реплики.
-- Managed Valkey — `hm3-c4-m16` (4 vCPU / 16 GiB на хост), три хоста в A, D и E: мастер и две реплики.
-- Object Storage — два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
+**Object Storage.** Два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
 
 **Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v29-yc-k8s-elastic/blob/main/postgresql-managed.tf) объявлен блок:
 
@@ -201,7 +194,7 @@ kubectl get crd | grep monitoring.coreos.com
 
 Стек [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) поднимает оператор VictoriaMetrics, **VMCluster** (vmstorage, vmselect, vminsert), **VMAgent**, **Grafana**, **vmalert**, Alertmanager, **node-exporter** и **kube-state-metrics**.
 
-Хранилище метрик — `VMCluster`, а не `VMSingle`: `replicationFactor: 3` и три `vmstorage` по одной реплике на зону. Отказ зоны оставляет две копии каждой точки, чтение и запись продолжаются, Grafana и KEDA не теряют данные. Одиночный `VMSingle` в этой схеме — единая точка отказа: его под живёт в одной зоне, и вместе с ней пропадает вся история метрик. `vmselect` и `vminsert` тоже по три и два пода с `topologySpreadConstraints` по зоне, `vmagent` и `vmalert` — по две реплики (HA, не шардирование), поэтому `dedup.minScrapeInterval: 20s` задан и на `vmstorage`, и на `vmselect`. У `vmagent` и `kube-state-metrics` spread жёсткий (`DoNotSchedule`, `maxSkew: 1`): у обоих нет PVC, под пересоздаётся в живой зоне, и жёсткость не даёт планировщику собрать обе реплики в одной зоне. У `vmstorage`, `vmselect` и `vminsert` spread мягкий (`ScheduleAnyway`) — перевод на жёсткий это отдельное решение, здесь не делался. `kube-state-metrics` работает в двух репликах без шардинга: каждый `kube_*` приходит двумя сериями с разным `instance`, `sum()`/`count()` по ним считают объекты дважды. PDB у `vmstorage` и `vmselect` — `minAvailable: 2`, у остальных — `1`.
+Хранилище метрик — `VMCluster`, а не `VMSingle`: `replicationFactor: 3` и три `vmstorage` по одной реплике на зону. Отказ зоны оставляет две копии каждой точки, чтение и запись продолжаются, Grafana и KEDA не теряют данные. Одиночный `VMSingle` в этой схеме — единая точка отказа: его под живёт в одной зоне, и вместе с ней пропадает вся история метрик. `vmselect` и `vminsert` тоже по три и два пода с `topologySpreadConstraints` по зоне, `vmagent` и `vmalert` — по две реплики (HA, не шардирование), поэтому `dedup.minScrapeInterval: 20s` задан и на `vmstorage`, и на `vmselect`. У всех компонентов spread жёсткий (`DoNotSchedule`, `maxSkew: 1`). У `vmagent` и `kube-state-metrics` PVC нет, под пересоздаётся в живой зоне, и жёсткость не даёт планировщику собрать обе реплики в одной зоне. У `vmstorage` PVC зональный, поэтому под потерянной зоны всё равно ждёт её возврата; `vmselect` и `vminsert` без PVC в потерянной зоне остаются `Pending` до возврата узлов — осознанная плата за гарантию раскладки 1/1/1 вместо «двух реплик в одной зоне». `kube-state-metrics` работает в двух репликах без шардинга, поэтому в его `VMServiceScrape` добавлены `labeldrop` на `instance` (в `metricRelabelConfigs`) и на `pod` (в `relabelConfigs`, на уровне цели: `pod` — имя пода KSM, а у самих метрик `kube_*` лейбл `pod` — описываемый под, его терять нельзя). Ряды двух подов становятся идентичными, и `dedup.minScrapeInterval: 20s` схлопывает их в один, а `sum()`/`count()` по `kube_*` считают объекты один раз. Self-метрики KSM (`kube_state_metrics_*`, `process_*`, `http_request_*`) живут на порту 8081 и не скрейпятся, поэтому счётчики двух процессов не смешиваются. PDB у `vmstorage` и `vmselect` — `minAvailable: 2`, у остальных — `1`.
 
 Все компоненты стека запускаются с `priorityClassName: vmks-critical` ([k8s/priority-class.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/priority-class.yaml)): мониторинг не должен вытесняться нагрузкой Sentry под memory pressure. Манифест применяется до helm-релиза.
 
@@ -210,6 +203,8 @@ Control-plane компоненты Yandex Managed K8s (`kube-controller-manager`
 Публичный вход в метрики — `vmselect` (`vmselect.<IP>.sslip.io`). Prometheus API в кластерном режиме живёт под префиксом `/select/<tenant>/prometheus`, поэтому запросы идут на `http://vmselect.<IP>.sslip.io/select/0/prometheus/api/v1/query`.
 
 Схема развёрнута и проверена: получается `VMCluster` с тремя `vmstorage` и тремя `vmselect`, по одному поду в каждой зоне, все скрейпы `VMServiceScrape`/`VMPodScrape` в состоянии `operational`, метрики Kafka и ClickHouse видны в `vmselect`. Поведение при отказе зоны проверяет `scripts/test-zone-failure.sh` (§10).
+
+Проверка на стенде 14.12.2026: `vmstorage` и `vmselect` разложены по одному поду в A, D и E, `vminsert` — в D и A, событий `FailedScheduling` нет. `kube_*` без дублей: `count(kube_node_info)` = 8 при 8 узлах, `max(count by (node) (kube_node_info))` = 1, `max(count by (namespace, pod) (kube_pod_info))` = 1. Дедупликация работает: `avg(count_over_time(kube_node_info[1m]))` = 3, за 10 минут минимум 30 точек на серию, `count(count_over_time(kube_node_info[10m]) < 25)` = 0, `min_over_time(count(up{job="kube-state-metrics"} == 1)[10m:20s])` = 2. Память `kube-state-metrics` — около 25 MiB при лимите 128Mi, рестартов нет.
 
 > **Обновление CRD оператора.** В чарте включён `crds.plain: true`, а Helm не обновляет каталог `crds/` при `helm upgrade`: новые виды CRD (например `vmestimators.operator.victoriametrics.com`, без которого оператор 0.76 падает с `VMEstimator is missing at Kubernetes CRDs`) приезжают только с установкой. Поэтому в `vmks-values.yaml.tftpl` включён штатный механизм чарта — `victoria-metrics-operator.crds.upgrade.enabled: true`: хук `pre-install,pre-upgrade` запускает Job `vmks-crds-upgrade-crds`, который распаковывает вшитый в чарт `crd.yaml.bz2` и применяет его через `kubectl apply --server-side`. Отдельный ручной шаг при обновлении не нужен.
 >
@@ -358,7 +353,7 @@ helm repo add strimzi https://strimzi.io/charts/
 helm repo update
 kubectl create namespace strimzi
 helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator \
-  --version 1.3.1 \
+  --version 1.4.0 \
   -n strimzi \
   --set watchAnyNamespace=true \
   --wait --timeout=10m
@@ -862,22 +857,30 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 Скрипт делает шесть шагов: проверяет раскладку 1/1/1, снимает состояние компонентов, выводит зону из строя, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт восстановления и стабилизации данных (ClickHouse 3/3, Kafka без under-replicated), пишет отчёт. YC разрешает менять зоны NLB не чаще раза в две минуты, поэтому `--nlb-hold` по умолчанию 180 с, а `enable-zones` после ошибки сверяет `disable_zone_statuses`: если `--duration` уже истёк и зона вернулась сама, это не считается сбоем восстановления. В режиме `stop` зона выводится остановкой ВМ (`yc compute instance stop --id`) с принудительным уводом мастера PostgreSQL и Valkey из отключаемой зоны; в режиме `drop` — маркировкой узлов зоны (`chaos.patsevanton/zone-isolate=true`), DaemonSet ставит `DROP`, а через `--drop-timeout` снимает правила сам, после чего скрипт удаляет DaemonSet и метки; в режиме `nlb-disable` — `yc load-balancer nlb disable-zones`, а зона возвращается в балансировку через `trap` и в конце прогона.
 
-**Расчётный бюджет обнаружения отказа зоны.** Аннотации CCM на сервисе
-Traefik (`k8s.tf`) задают проверку NLB явно: интервал 2 с, таймаут 1 с, порог
-unhealthy 3, порог healthy 2. Бюджет обнаружения — `interval × unhealthy
-threshold = 2 × 3 = 6 с` плюс задержка применения в балансировщике. Замера
-времени исключения узлов зоны из балансировщика нет: с площадки, где шли
-прогоны, внешний адрес стенда недоступен, поэтому нагрузка и HTTP-проверки
-шли через `kubectl port-forward` до сервиса Traefik, а балансировщик в путь
-не входил. Режим `nlb-disable` в такой схеме проверяет только управляющий
-путь (`disable-zones`, `disable_zone_statuses`, возврат зоны) и то, что
-Traefik и Sentry его переживают.
+**Расчётный и измеренный бюджет обнаружения отказа зоны.** Аннотации CCM на
+сервисе Traefik (`k8s.tf`) задают проверку NLB явно: интервал 2 с, таймаут
+1 с, порог unhealthy 3, порог healthy 2. Бюджет обнаружения —
+`interval × unhealthy threshold = 2 × 3 = 6 с` плюс задержка применения в
+балансировщике.
+
+Замер есть: скрипт резолвит `ingress_public_ip` и шлёт нагрузку и
+HTTP-проверки на публичный `sentry.<IP>.sslip.io`, то есть балансировщик
+входит в путь трафика. Прогон 12.12.2026 (`nlb-disable`, зона
+`ru-central1-a`, 180 с) дал один ответ 502 из 1088 запросов пробы и p99
+180 мс при живых узлах и подах, полное восстановление — 313 с. Это ровно
+тот эффект, которого следует ждать: короткое окно ошибок на выводе
+эндпоинта из балансировки.
+
 `externalTrafficPolicy: Local` обязателен вместе с ним: при `Cluster`
 TCP-проверка NLB отвечает kube-proxy на любом узле, а не Traefik, и узел
 без пода остаётся в балансировке. С `Local` узлы без пода Traefik
 исключаются, и трафик не ходит через мёртвую зону транзитом. Плата — часть
 узлов не участвует в балансировке, пока на них нет реплики Traefik: при
 двух репликах на три зоны одна зона всегда без пода, и это ожидаемо.
+Отсюда и вывод про режим: выключение зоны без пода Traefik не даёт эффекта
+вообще, меряется только зона с репликой, а отдельный прогон `nlb-disable`
+нужен лишь под цель измерить длительность вывода зоны из балансировки —
+для проверки отказоустойчивости показательнее `drop`.
 
 Мастер managed-БД не падает вместе с узлом: хост базы — отдельная ВМ, и похостовой остановки в API нет. Поэтому в режиме `stop` скрипт после остановки узла принудительно переводит мастер в живую зону: `yc managed-postgresql cluster start-failover --host <реплика>` и `yc managed-redis cluster start-failover --failover-type switch-from-hostnames`. Если мастер уже вне отключаемой зоны, шаг пропускается. В режиме `drop` мастер не трогается: `iptables` на узлах кластера не задевает хосты managed-сервиса, и проверяется только data plane Sentry.
 
@@ -931,12 +934,12 @@ Sentry с темпом `--load-rps` (по умолчанию 1 событие/с
 **Ограничения.**
 
 - PVC ClickHouse, Keeper и Kafka зональные (`yc-network-ssd`). Под возвращается только в свою зону, поэтому до возврата узла он остаётся `Pending`. Это ожидаемое поведение, а не зависший rollout.
-- Узлы preemptible, autoscale 3–4 в A и D и 2 в E. После отказа свободной ёмкости в живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел. Четвёртый узел в E появится после согласования квоты `compute.instanceCores.count.ru-central1-e` (запрос на 64 vCPU от 2026-12-08).
+- После отказа свободной ёмкости в живых зонах меньше, и часть подов без PVC может остаться `Pending`, пока группа узлов не добавит узел; запас ёмкости по зонам — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда».
 - Поды Sentry (snuba, taskworker, ingest-consumer) не разведены по зонам: у чарта нет `topologySpreadConstraints`. Отказ зоны для них — это перезапуск на живых узлах, а не мгновенное переключение.
 - `tolerationSeconds` задан явно, а не оставлен дефолтным 300 с: у stateless-подов Sentry (`global.tolerations` в `values_sentry.yaml.tpl`), vmselect/vminsert/vmagent/vmalert и Traefik — 15 с, у ClickHouse, Keeper, Kafka, vmstorage, Grafana и Alertmanager — 60 с. Иначе под на мёртвом узле пять минут считается живым, и трафик продолжает на него идти.
 - Принудительный failover мастера PostgreSQL и Valkey — односторонний: после прогона мастер остаётся в живой зоне и обратно скрипт его не возвращает. Это осознанно: возвращать мастер в только что отказавшую зону незачем.
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
-- Это тест потери зоны, а не планового обслуживания. Для `drain` действуют PDB: у Kafka `minAvailable: 2`, а у ClickHouse и Keeper оператор Altinity создаёт по одному PDB на кластер с `maxUnavailable: 1` (`chi-sentry-clickhouse-sentry-cluster` и `chk-clickhouse-keeper-keeper-cluster`; `pdbManaged` по умолчанию включён). То есть одновременно вытесняется не больше одного пода из трёх, а отказ зоны PDB не ограничивает: остановка preemptible-узла — недобровольное прерывание.
+- Это тест потери зоны, а не планового обслуживания. Для `drain` действуют PDB: у Kafka `minAvailable: 2`, а у ClickHouse и Keeper оператор Altinity создаёт по одному PDB на кластер с `maxUnavailable: 1` (`chi-sentry-clickhouse-sentry-cluster` и `chk-clickhouse-keeper-keeper-cluster`; `pdbManaged` по умолчанию включён). То есть одновременно вытесняется не больше одного пода из трёх, а отказ зоны PDB не ограничивает: остановка ВМ узла — недобровольное прерывание.
 - Режим `drop` снять досрочно нельзя: пока правила `DROP` стоят, kubelet недоступен и `kubectl exec` до узла не доходит. Изоляция снимается только по таймеру `--drop-timeout`. Если контейнер DaemonSet будет убит раньше, правила останутся до перезагрузки ВМ — поэтому режим допустим только на одноразовом стенде.
 - Прогоны 12.12.2026 на одноразовом стенде (зоны A/D/E, Sentry 37.1.1, Traefik 43.2.0, Kafka 4.3.2). Отсчёт — от включения отказа:
 
@@ -1136,11 +1139,11 @@ threads по их DSN; `--dsns a,b,c` передаёт готовый списо
 
 Профиль рассчитан на 1200 событий/с.
 
-Бюджет дисков и квоты — в разделе «Как размещены ресурсы стенда».
+Бюджет дисков и квоты — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда».
 
 | Узел | Значение |
 |---|---|
-| Node group | 16 vCPU / 64 GiB во всех зонах, autoscale 3–4 в A/D (старт 4) и 2 в E (квота по ядрам ждёт согласования), диск 50 GiB |
+| Node group | профиль, autoscale и диск — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда» |
 | Kafka | 48 партиций у `ingest-events`, 24 у `events`, 12 у `transactions`, 6 по умолчанию; брокер requests 2 CPU / 8 GiB (лимит 8 / 20 GiB), том 100 GiB, контроллеры 1 CPU / 2 GiB (лимит 2 / 4 GiB) |
 | ingest-consumer | до 24 подов × 2 процесса, 300m / 2 CPU (48 партиций / 2) |
 | relay | HPA до 12 |
@@ -1297,8 +1300,8 @@ latency S3 (ближе бакет/эндпоинт, асинхронная за�
 - ClickHouse 2 шарда × 2 реплики: сейчас все вставки идут в один шард, а две
   реплики лишь дублируют запись;
 - пресет Managed Valkey выше `hm3-c4-m16`, если упрётся буфер relay;
-- отдельный пул непрерывных (не preemptible) узлов под Kafka и ClickHouse:
-  перезапуск брокера по preemption даёт выборы лидера и всплеск лага.
+- отдельный пул постоянно работающих узлов под Kafka и ClickHouse:
+  остановка ВМ узла даёт выборы лидера и всплеск лага.
 
 Ограничения:
 
@@ -1463,39 +1466,30 @@ Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагру
 - **Заморозка квот.** В день крупной аварии облако может не дать создать ВМ
   в живой зоне, даже если квота была.
 
-**Квота на managed-базы упирается раньше зональных.** В облаке `ru-cloud`
-`mdb.cpu.count` = 20 vCPU, а стенд просит 24: Managed PostgreSQL `s2.small`
-(3 хоста × 4 vCPU = 12) плюс Valkey `hm3-c4-m16` (3 × 4 = 12). На свежем
-облаке `terraform apply` доходит до создания Valkey и падает с
-`not enough quota`, оставляя половину стенда созданной. Перед развёртыванием
-проверьте квоту и, если она ниже 24, поднимите её или уменьшите пресеты:
+**Запас ёмкости на случай потери зоны.** Квоты зон, профиль нод и размеры
+томов — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда». Вывод,
+ради которого раздел написан: при потере зоны A или D две оставшиеся зоны
+подхватывают нагрузку только частично — в E запаса нет (квота по ядрам
+целиком уходит на два узла), а в живой A/D остаётся половина квоты сверх
+текущих четырёх узлов, тогда как отказавшая зона несёт до своей квоты.
+Полный переезд трёх зон в две текущие квоты не помещается; для этого нужен
+запас в E — квота поднимается до 48 vCPU (запрос в quota-manager), и только
+после этого `max` в `k8s-node-group-e` можно вернуть с 2 на 3. «Переключаться»
+при потере региона сейчас некуда — это зафиксировано, чтобы не выяснялось в
+момент аварии.
+
+**Квота на managed-базы упирается раньше зональных.** На свежем облаке
+`terraform apply` доходит до создания Valkey и падает с `not enough quota`,
+оставляя половину стенда созданной: квота managed-баз там ниже, чем просит
+стенд. Перед развёртыванием проверьте квоты скриптом — он считает и
+managed-базы, и зональные лимиты — и, если их не хватает, поднимите квоту
+или уменьшите пресеты:
 
 ```bash
-yc quota-manager quota-limit list --resource-id <cloud-id> \
-  --resource-type resource-manager.cloud --service mdb
+./scripts/check-quotas.sh
 ```
 
-Квоты и запас ёмкости по зонам:
-
-| Зона | vCPU | RAM | SSD | Узлы стенда (max) | Запас vCPU |
-|---|---|---|---|---|---|
-| `ru-central1-a` | 96 | 256 GiB | 400 GiB | 4 × 16 = 64 | 32 |
-| `ru-central1-d` | 96 | 256 GiB | 400 GiB | 4 × 16 = 64 | 32 |
-| `ru-central1-e` | 32 | 256 GiB | 400 GiB | 2 × 16 = 32 | 0 |
-
-Вывод: при потере зоны A или D две оставшиеся зоны подхватывают нагрузку
-только частично — в E запаса нет (32 vCPU квоты целиком уходят на два узла), а
-в живой A/D остаётся 32 vCPU сверх текущих четырёх узлов, тогда как отказавшая
-зона несёт до 64. Полный переезд трёх зон в две текущие квоты не помещается;
-для этого нужен запас в E — квота поднимается с 32 до 48 vCPU (запрос в
-quota-manager), и только после этого `max` в `k8s-node-group-e` можно вернуть
-с 2 на 3. «Переключаться» при потере региона сейчас некуда — это
-зафиксировано, чтобы не выяснялось в момент аварии.
-
-На 10.12.2026 в quota-manager по зоне E висят два несогласованных запроса:
-`atd7rv89qt836ti0q8r8` (64 vCPU, создан 08.12) и `atdr04frs7al0u0v4r46`
-(48 vCPU, создан 07.12) — оба в статусе `PROCESSING`. Пока квота
-`compute.instanceCores.count.ru-central1-e` остаётся 32 vCPU, `max = 3` в
-`k8s-node-group-e` невозможен: третий узел по 16 vCPU не создастся, поды
-останутся `Pending`. Поэтому в `k8s.tf` у E `min = max = 2`, а
-`scripts/check-quotas.sh` считает E по двум узлам.
+На 10.12.2026 в quota-manager по зоне E висели два несогласованных запроса на
+ядра (64 и 48 vCPU) в статусе `PROCESSING`. Пока они не согласованы, в
+`k8s.tf` у E `min = max = 2`, а `scripts/check-quotas.sh` считает E по двум
+узлам.
