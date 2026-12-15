@@ -57,6 +57,7 @@
 | `scripts/test-nodestore-perf.sh` | Нагрузочный тест S3 nodestore (прямой S3 + события через Sentry), отчёт в `artifacts/nodestore-perf-*` | При изменении проверок производительности nodestore |
 | `k8s/nodestore-perf/` | ConfigMap со скриптами и Job'ы нагрузочного теста | При изменении сценария нагрузки |
 | `scripts/validate-manifests.sh`, `.yamllint`, `.github/workflows/checks.yml` | Проверка манифестов без кластера: kubeconform по схемам Kubernetes и CRD + yamllint | При изменении манифестов, набора CRD или правил линтера |
+| `docs/manifest-checks.md` | Та же проверка для читателя: что ловит kubeconform, ограничения, утилиты | При изменении `scripts/validate-manifests.sh` |
 
 ## Key Commands
 
