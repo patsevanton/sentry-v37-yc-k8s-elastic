@@ -12,6 +12,7 @@
 - KEDA — автоскейлинг воркеров Sentry по накоплению сообщений в Kafka-очередях.
 - VictoriaMetrics K8s Stack (VMCluster: vmstorage/vmselect/vminsert, VMAgent, Grafana, vmalert, node-exporter, kube-state-metrics).
 - Мониторинг Sentry через Prometheus exporter.
+- Второй дашборд Sentry на плагине `grafana-sentry-datasource` — запросы в API Sentry без обхода проектов.
 - Мониторинг Strimzi Kafka в Grafana (JMX Prometheus Exporter и Kafka Exporter через VMPodScrape).
 - Демо-клиенты Sentry (Python/FastAPI, Node.js/Express).
 
@@ -143,7 +144,7 @@ if kind is a CRD, it should be installed before calling Start
 
 ```bash
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install prometheus-operator-crds prometheus-community/prometheus-operator-crds --version 33.0.2
+helm install prometheus-operator-crds prometheus-community/prometheus-operator-crds --version 34.0.0
 ```
 
 Проверка:
@@ -616,6 +617,111 @@ kubectl apply -f k8s/vmscrape-clickhouse-server.yaml
 curl -s "http://vmselect.${LB_IP}.sslip.io/select/0/prometheus/api/v1/label/__name__/values" \
   | python3 -c 'import json,sys; print([n for n in json.load(sys.stdin)["data"] if n.startswith("ClickHouse")][:5])'
 ```
+
+### 6.4. Второй дашборд Sentry на плагине `grafana-sentry-datasource`
+
+Экспортёр из **§6** отдаёт метрики в формате Prometheus: их видно в VictoriaMetrics, но у них есть цена — обход всех проектов организации и отдельный запрос `current-release` на каждый открытый issue. Если нужны цифры «как в Sentry» (сколько issue, сколько событий за интервал, разрез событий по проекту, релизу и outcome), второй дашборд берёт их напрямую из API Sentry через официальный плагин Grafana Labs [grafana-sentry-datasource](https://github.com/grafana/sentry-datasource).
+
+Плагин ставится чартом Grafana: в `vmks-values.yaml.tftpl` задан `grafana.plugins: [grafana-sentry-datasource]`, а чарт поднимает контейнер с `GF_PLUGINS_PREINSTALL_SYNC` и сам скачивает плагин при старте. Отдельный образ и `kubectl cp` не нужны.
+
+> Плагин добавляет Grafana второй источник данных. Устанавливать его в уже работающую Grafana можно обычным `helm upgrade`: у Grafana зональный RWO-том, поэтому в чарте включена стратегия `Recreate` (см. `vmks-values.yaml.tftpl`). Без неё новый под встаёт на другой узел, не может приаттачить PVC и висит в `Init:0/1` с `Multi-Attach error`.
+
+1. Проверьте, что плагин установился:
+
+```bash
+kubectl -n vmks exec deploy/vmks-grafana -c grafana -- \
+  ls /var/lib/grafana/plugins
+```
+
+2. Создайте источник данных **Sentry** (`Connections → Data sources → Add data source → Sentry`) и заполните поля:
+
+| Поле | Значение |
+| --- | --- |
+| **URL** | `http://sentry-web.sentry.svc.cluster.local:9000` — Grafana ходит в Sentry внутри кластера, внешний адрес через sslip.io не нужен |
+| **Organization slug** | `sentry` — столько же, сколько у `SENTRY_ORG` в [scripts/deploy-demo.sh](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/scripts/deploy-demo.sh) |
+| **Auth token** | токен из §6 с правами **Read** на Organization, Project, Issue & Event |
+
+Токен экспортёра подходит: плагин только читает. Поле URL и slug можно задать и провижинингом — `jsonData.url`, `jsonData.orgSlug`, `secureJsonData.authToken`, `type: grafana-sentry-datasource`.
+
+3. Нажмите **Save & test**. Ожидаемый ответ — `1 projects found` (или больше, если проектов несколько): плагин проверяет доступ к организации, список проектов и окружений.
+
+4. Импортируйте дашборд [dashboard/sentry-issues-events-via-datasource.json](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/dashboard/sentry-issues-events-via-datasource.json) (`Dashboards → New → Import`). В нём три переменные: источник данных, `project` и `environment` — обе заполняются из API Sentry.
+
+Чем два дашборда отличаются:
+
+| Критерий | `sentry-issues-events-overview.json` (экспортёр) | `sentry-issues-events-via-datasource.json` (плагин) |
+| --- | --- | --- |
+| Источник | VictoriaMetrics: метрики уже записаны | API Sentry на каждый refresh панели |
+| Запросов на обновление | 1 PromQL на панель | 1 HTTP в `sentry-web` на панель |
+| Нагрузка на Sentry | раз в `scrape_interval` (300 с) | при каждом refresh дашборда |
+| История | retention VictoriaMetrics | retention Snuba/ClickHouse |
+| Алерты | vmalert | Grafana alerting |
+| Если `sentry-web` недоступен | показывает последние записанные значения | панели пустые |
+| Метка `release` на issue | есть, ценой 2400 запросов из 2546 | нет |
+| Ресурсы в кластере | 0.2 vCPU / 1Gi под экспортёр | 0, только Grafana |
+
+**Когда какой смотреть.** Экспортёр — для алертов, истории за недели и когда Sentry нагружен: он не ходит в API на каждый refresh. Плагин — когда нужны цифры Sentry «как в UI» (сколько issue, сколько событий Sentry принял и отбросил, разрез событий по проекту и релизу) и когда важна свежесть: он видит событие сразу, а не через `scrape_interval`. Экспортёр при этом остаётся включённым: плагин его не заменяет, а дополняет.
+
+Соответствие панелей (проверено на стенде 15.12.2026, Sentry 26.11.0, плагин 2.2.12):
+
+| Панель в `sentry-issues-events-overview.json` (экспортёр) | Что получилось на плагине |
+| --- | --- |
+| `sentry_open_issue_events` — сумма open issue events за окно | `issues` с `is:unresolved`: число строк ответа + трансформация `groupBy` по `Status`. Семантика другая: строки, а не сумма событий; число упирается в `issuesLimit` (10000) |
+| `rate(sentry_events_total[30m])` — события в секунду | `statsV2`, `sum(quantity)`, `category error`, без `groupBy`: события за часовой интервал в том виде, как их считает Sentry |
+| События в новых issue за 24 ч | **Не воспроизводится.** Тип `eventsStats` на Sentry 26.11 возвращает нули: Sentry больше не пишет в legacy `events` (в ClickHouse только `errors_*` и `eap_items_*`), а фикс для нового dataset — upstream PR [#777](https://github.com/grafana/sentry-datasource/pull/777) — ещё не влит в 2.2.12 |
+| New issues by release — гистограмма | **Не воспроизводится** как issue: Issues API не отдаёт release у issue. В дашборде есть «Events by release» — это **события** по релизам (`events` + `groupBy release`, `eventsLimit` 1000) |
+| New issues by project — временной ряд числа открытых issue | Временного ряда нет: плагин отдаёт только список issue. В дашборде — таблица «Open issues by project» (`groupBy Project.Slug`), срез на момент refresh |
+| New issues by environment — график | **Не воспроизводится**: у issue нет environment. Ближайшее — фильтр `environment` в template-переменной дашборда |
+| Events by project — график | `statsV2` с `groupBy project` серии не отдаёт (только `totals`, без `intervals`), поэтому разрез — `events` + `groupBy project`, `eventsLimit` 1000 |
+| Events by project — счётчик `sum(quantity)`, `category error` | `statsV2` без `groupBy` даёт общий счёт; разрез по `outcome` (`accepted`, `filtered` и т.д.) работает и на экспортёре такого разреза нет |
+| Kafka: 4 панели | **Не воспроизводятся**: плагин про Kafka ничего не знает, панели остаются только в дашборде на экспортёре |
+
+Наблюдения по стоимости и времени (панель за 24 ч, `eventsLimit` как в дашборде):
+
+| Панель | Время ответа | Что видно на стенде |
+| --- | --- | --- |
+| Issues (`is:unresolved`, лимит 10000) | 0.5–0.7 с | 2 issue (15 и 10 событий) |
+| StatsV2 (`sum(quantity)`, `category error`) | 0.25–0.35 с | 25 событий за 24 ч |
+| StatsV2 (`groupBy outcome`) | 0.3 с | `accepted` — все 25 |
+| Events (`eventsLimit` 100) | 0.25–0.3 с | 25 событий, поля `id`, `message`, `project`, `release` |
+| Events (`eventsLimit` 1000) | 0.3 с | до 1000 строк, дальше — обрезка выборки |
+
+Каждый запрос — отдельный HTTP в `sentry-web`: в логах Grafana `queryData` занимает 0.1–0.5 с при 25 событиях в базе. С ростом числа событий плагин платит за `eventsLimit` и агрегации Sentry, а экспортёр — за число проектов и открытых issue (см. §6).
+
+Что важно помнить:
+
+- плагин ходит в API Sentry, а не в VictoriaMetrics, поэтому его данные не переживают очистку событий в Sentry (`nodestore` в S3 и ClickHouse) и не годятся для истории за месяцы — это работа экспортёра;
+- тип `eventsStats` в плагине 2.2.12 на Sentry 26.11 отдаёт нули (Sentry перешёл на новый dataset `errors`/EAP), поэтому в дашборде его нет; когда PR #777 выйдет в релиз, панели «события по проектам и релизам» можно будет сделать полноценными временными рядами;
+- у `statsV2` с `groupBy project` нет `intervals` — только `totals`, поэтому разрез по проектам в дашборде идёт через `events` + `groupBy` и ограничен `eventsLimit` 1000;
+- панели `Total number of New Issues` и `Open issues (list)` показывают одно и то же с разной детализацией: первая — счётчик, вторая — список, по которому видно, что именно считается.
+
+Проверка после установки — плагин зарегистрирован, datasource отвечает, панели не пустые:
+
+```bash
+# плагин скачивается при старте Grafana: версия в логе
+kubectl -n vmks logs deploy/vmks-grafana -c grafana | grep -i sentry-datasource | tail -3
+
+# datasource: ожидается "plugin health check successful. N projects found."
+kubectl -n vmks port-forward svc/vmks-grafana 3000:80 &
+GPASS=$(kubectl -n vmks get secret vmks-grafana -o jsonpath='{.data.admin-password}' | base64 -d)
+curl -s -u "admin:${GPASS}" http://localhost:3000/api/datasources/uid/sentry/health
+```
+
+Если datasource ещё не создан, его можно завести через API (так проверялся стенд):
+
+```bash
+TOKEN=$(kubectl -n sentry get secret sentry-auth-token -o jsonpath='{.data.token}' | base64 -d)
+cat <<JSON > /tmp/sentry-ds.json
+{"name":"Sentry","type":"grafana-sentry-datasource","uid":"sentry","access":"proxy",
+ "url":"http://sentry-web.sentry.svc.cluster.local:9000",
+ "jsonData":{"url":"http://sentry-web.sentry.svc.cluster.local:9000","orgSlug":"sentry"},
+ "secureJsonData":{"authToken":"${TOKEN}"}}
+JSON
+curl -s -u "admin:${GPASS}" -H 'Content-Type: application/json' \
+  -X POST http://localhost:3000/api/datasources -d @/tmp/sentry-ds.json
+```
+
+Импорт дашборда из файла — `POST /api/dashboards/import` с `inputs: [{"name":"DS_SENTRY","type":"datasource","pluginId":"grafana-sentry-datasource","value":"sentry"}]` либо через UI.
 
 ### 7. Доступ к Sentry
 

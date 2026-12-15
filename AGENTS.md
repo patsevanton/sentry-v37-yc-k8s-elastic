@@ -50,7 +50,7 @@
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
 | `k8s/strimzi/` | Kafka: `KafkaNodePool`/`Kafka`/`KafkaUser`, PDB, JMX-метрики, VMPodScrape | При изменении конфигурации Kafka |
 | `k8s/keda-*.yaml` | ScaledObject'ы: ingest-consumer, snuba-консьюмеры, пул `sentry-taskworker-ingest` | При изменении порогов лага или границ реплик |
-| `dashboard/` | Дашборды Grafana (`sentry-issues-events-overview.json`) | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
+| `dashboard/` | Дашборды Grafana: `sentry-issues-events-overview.json` на экспортёре и `sentry-issues-events-via-datasource.json` на плагине `grafana-sentry-datasource` | При обновлении визуализаций; импортируется в Grafana после установки VMKS |
 | `demo/` | Демо-клиенты (Python, Node.js) | При изменении примеров интеграции |
 | `scripts/` | Вспомогательные скрипты | При изменении служебных скриптов |
 | `scripts/test-zone-failure.sh` | Тест отказа зоны: остановка узла, замеры восстановления, отчёт в `artifacts/zone-failure-*` | При изменении проверок отказоустойчивости или состава зон |
@@ -153,7 +153,8 @@
 11. `k8s/keda-ingest-consumer-events.yaml` — автоскейлинг консьюмера
 12. `k8s/keda-taskworker.yaml` — автоскейлинг пула `sentry-taskworker-ingest` по лагу
 13. Импорт дашборда `dashboard/sentry-issues-events-overview.json` в Grafana
-14. Демо-клиенты (`./scripts/deploy-demo.sh`)
+14. Источник данных Sentry (плагин `grafana-sentry-datasource` ставится чартом VMKS) и импорт `dashboard/sentry-issues-events-via-datasource.json`
+15. Демо-клиенты (`./scripts/deploy-demo.sh`)
 
 ## Зоны доступности стенда
 
