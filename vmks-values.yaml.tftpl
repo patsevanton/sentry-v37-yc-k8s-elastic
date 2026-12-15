@@ -407,6 +407,15 @@ victoria-metrics-operator:
   crds:
     upgrade:
       enabled: true
+      # forceConflicts обязателен: CRD на стенде созданы Helm'ом из `crds/`
+      # (field manager `helm`), а хук применяет их server-side apply от
+      # менеджера `kubectl`. Без флага на уже существующих CRD выходит
+      # `Apply failed with 1 conflict: conflict with "helm" ... .spec.versions`,
+      # Job `vmks-crds-upgrade-crds` падает с BackoffLimitExceeded, и
+      # `helm upgrade` откатывается на pre-upgrade hook. Проверено на стенде
+      # 15.12.2026: с флагом обновление 0.99.1 → 0.100.2 добавляет
+      # `vmestimators.operator.victoriametrics.com` без ручного `kubectl apply`.
+      forceConflicts: true
   priorityClassName: vmks-critical
   tolerations:
     - key: node.kubernetes.io/not-ready

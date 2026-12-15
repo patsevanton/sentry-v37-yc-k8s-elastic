@@ -168,6 +168,28 @@ Control-plane компоненты Yandex Managed K8s (`kube-controller-manager`
 
 Проверка на стенде 14.12.2026: `vmstorage` и `vmselect` разложены по одному поду в A, D и E, `vminsert` — в D и A, событий `FailedScheduling` нет. `kube_*` без дублей: `count(kube_node_info)` = 8 при 8 узлах, `max(count by (node) (kube_node_info))` = 1, `max(count by (namespace, pod) (kube_pod_info))` = 1. Дедупликация работает: `avg(count_over_time(kube_node_info[1m]))` = 3, за 10 минут минимум 30 точек на серию, `count(count_over_time(kube_node_info[10m]) < 25)` = 0, `min_over_time(count(up{job="kube-state-metrics"} == 1)[10m:20s])` = 2. Память `kube-state-metrics` — около 25 MiB при лимите 128Mi, рестартов нет.
 
+> **Обновление CRD оператора.** В чарте включён `crds.plain: true`, а Helm не обновляет каталог `crds/` при `helm upgrade`: новые виды CRD (например `vmestimators.operator.victoriametrics.com`, без которого оператор 0.76 падает с `VMEstimator is missing at Kubernetes CRDs`) приезжают только с установкой. Поэтому в `vmks-values.yaml.tftpl` включён штатный механизм чарта — `victoria-metrics-operator.crds.upgrade.enabled: true`: хук `pre-install,pre-upgrade` запускает Job `vmks-crds-upgrade-crds`, который распаковывает вшитый в чарт `crd.yaml.bz2` и применяет его через `kubectl apply --server-side`. Отдельный ручной шаг при обновлении не нужен.
+>
+> Вариант называется именно с префиксом сабчарта: в чарте `victoria-metrics-operator` тот же флаг называется `crds.upgrade.enabled`, но на стеке ключ без префикса Helm молча проигнорирует.
+>
+> **`forceConflicts: true` обязателен.** Одного `enabled: true` мало: CRD на стенде созданы Helm'ом из каталога `crds/` (field manager `helm`), а хук применяет их server-side apply от менеджера `kubectl`. Без `forceConflicts` на каждом уже существующем CRD выходит
+>
+> ```
+> Apply failed with 1 conflict: conflict with "helm" using apiextensions.k8s.io/v1: .spec.versions
+> ```
+>
+> Job `vmks-crds-upgrade-crds` падает с `BackoffLimitExceeded`, и `helm upgrade` откатывается на pre-upgrade hook — то есть обновление стека блокируется до ручного `kubectl apply`. Проверено на стенде 15.12.2026: без флага апгрейд 0.99.1 → 0.100.2 падает именно так; с флагом тот же апгрейд (и повторный 0.100.2 → 0.100.2 после удаления CRD) завершается `deployed`, а `vmestimators` создаёт хук (field manager `kubectl`), а не Helm.
+>
+> Если флаг всё-таки отключён, CRD применяются вручную до `helm upgrade`:
+>
+> ```bash
+> helm pull oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
+>   --version 0.100.2 -d /tmp/vmks
+> tar xzf /tmp/vmks/victoria-metrics-k8s-stack-0.100.2.tgz -C /tmp/vmks
+> kubectl apply --server-side -f \
+>   /tmp/vmks/victoria-metrics-k8s-stack/charts/victoria-metrics-operator/charts/crds/crds/crd.yaml
+> ```
+
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
 Terraform ставит Traefik сам (`helm_release.traefik` в `terraform/k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.2.0**: чарт и image лежат в `ghcr.io`, который доступен из кластера.
