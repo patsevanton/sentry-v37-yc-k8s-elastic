@@ -340,7 +340,7 @@
     {
       "id": 13,
       "title": "Events by outcome",
-      "description": "StatsV2, groupBy outcome. В текущем дашборде аналога нет. Панели Events Stats на этом стенде не работают: Sentry 26 больше не пишет в legacy events, а upstream PR #777 (fix Events Stats для нового dataset) ещё не влит.",
+      "description": "StatsV2, groupBy outcome. В текущем дашборде аналога нет. Панели Events Stats на этом стенде не работают: Sentry 26 больше не пишет в legacy events, а upstream PR grafana/sentry-datasource#777 (fix Events Stats для нового dataset: dataset=errors) ещё не влит — см. https://github.com/grafana/sentry-datasource/pull/777",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
