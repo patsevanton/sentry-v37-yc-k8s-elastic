@@ -676,6 +676,14 @@ kubectl -n vmks exec deploy/vmks-grafana -c grafana -- \
 | Events by project — счётчик `sum(quantity)`, `category error` | `statsV2` без `groupBy` даёт общий счёт; разрез по `outcome` (`accepted`, `filtered` и т.д.) работает и на экспортёре такого разреза нет |
 | Kafka: 4 панели | **Не воспроизводятся**: плагин про Kafka ничего не знает, панели остаются только в дашборде на экспортёре |
 
+**Почему в дашборде нет панелей Events Stats.** В плагине 2.2.12 запросы типов `events` и `eventsStats` собирают URL к `/api/0/organizations/{org}/events/` и `/events-stats/` **без параметра `dataset`**, поэтому Sentry отвечает из своего дефолта — dataset `discover`. Sentry 26 выводит значения `discover`, `transactions` и `events` из этих эндпоинтов: с 03.12.2026 идут brownout-окна, в которые запросы падают, а вне окон `discover` по новым событиям отдаёт нули — события лежат в новых датасетах (`errors`, EAP). На стенде это видно по `executedQueryString`: `.../events-stats/?query=...` без `dataset`, ответ — 289 точек по нулям при 25 реальных событиях в ClickHouse (`errors_local`).
+
+Исправление — upstream PR [grafana/sentry-datasource#777](https://github.com/grafana/sentry-datasource/pull/777) «Fix Events and Events Stats queries failing when Sentry retires the discover dataset». Он добавляет `dataset=errors` в оба билдера запросов; для запросов по ошибкам `errors` возвращает те же строки, что раньше отдавал `discover`. PR открыт с 10.12.2026, входит в работу по issue [#754](https://github.com/grafana/sentry-datasource/issues/754) и **в релиз 2.2.12 не входит** — поэтому панелей на `eventsStats` в дашборде нет: они показывали бы нули.
+
+Зачем он нужен именно нам: без него в плагине не работают временные ряды «события в новых issue», «события по проектам» и «события по релизам» — только списки (`events`) и счётчики Sentry (`statsV2`). Когда фикс выйдет в релиз (или если поставить патченный билд `v2.2.12-prodex.1`, который упоминается в PR), эти панели можно включить и получить полноценные ряды вместо таблиц с `eventsLimit`. Отдельно в PR оговорено: запросы по транзакциям (`event.type:transaction` через Events) перестанут возвращать строки — для них нужен тип `Spans`, он в плагине уже есть.
+
+Проверить, какой dataset реально использован, можно по инспектору запроса в Grafana или по `meta.dataset` в ответе Sentry: `discover` — запрос уйдёт в нули, `errors` — вернёт события.
+
 Наблюдения по стоимости и времени (панель за 24 ч, `eventsLimit` как в дашборде):
 
 | Панель | Время ответа | Что видно на стенде |
@@ -691,7 +699,7 @@ kubectl -n vmks exec deploy/vmks-grafana -c grafana -- \
 Что важно помнить:
 
 - плагин ходит в API Sentry, а не в VictoriaMetrics, поэтому его данные не переживают очистку событий в Sentry (`nodestore` в S3 и ClickHouse) и не годятся для истории за месяцы — это работа экспортёра;
-- тип `eventsStats` в плагине 2.2.12 на Sentry 26.11 отдаёт нули (Sentry перешёл на новый dataset `errors`/EAP), поэтому в дашборде его нет; когда PR #777 выйдет в релиз, панели «события по проектам и релизам» можно будет сделать полноценными временными рядами;
+- тип `eventsStats` в плагине 2.2.12 на Sentry 26.11 отдаёт нули (Sentry перешёл на новый dataset `errors`/EAP), поэтому в дашборде его нет; когда [PR #777](https://github.com/grafana/sentry-datasource/pull/777) выйдет в релиз, панели «события по проектам и релизам» можно будет сделать полноценными временными рядами;
 - у `statsV2` с `groupBy project` нет `intervals` — только `totals`, поэтому разрез по проектам в дашборде идёт через `events` + `groupBy` и ограничен `eventsLimit` 1000;
 - панели `Total number of New Issues` и `Open issues (list)` показывают одно и то же с разной детализацией: первая — счётчик, вторая — список, по которому видно, что именно считается.
 
