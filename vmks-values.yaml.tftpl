@@ -6,6 +6,12 @@
 # (k8s/priority-class.yaml) и не вытесняются нагрузкой Sentry.
 grafana:
   priorityClassName: vmks-critical
+  # Официальный плагин Grafana Labs для второго дашборда Sentry (issue #5):
+  # запросы идут в API Sentry на уровне организации, без обхода проектов и
+  # запроса current-release на каждый открытый issue. Чарт Grafana ставит
+  # плагин через GF_PLUGINS_PREINSTALL_SYNC, отдельный образ не нужен.
+  plugins:
+    - grafana-sentry-datasource
   # RWO-том (persistence ниже) приклеен к зоне узла, а Deployment по умолчанию
   # катится стратегией RollingUpdate: новый под встаёт на другой узел, не
   # может приаттачить тот же PVC и висит в Init:0/1 с

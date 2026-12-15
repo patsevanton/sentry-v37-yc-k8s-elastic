@@ -1,0 +1,790 @@
+{
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "10.4.0"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-sentry-datasource",
+      "name": "Sentry",
+      "version": "2.2.12"
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "description": "Второй дашборд Sentry на grafana-sentry-datasource 2.2.12 (плагин Grafana Labs): запросы к API Sentry на уровне организации, без обхода проектов и current-release. Сравнивается с dashboard/sentry-issues-events-overview.json на экспортёре; часть панелей на Sentry 26 не воспроизводится (см. README §6.4).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 8,
+      "title": "Total number of New Issues",
+      "description": "Issues API, query is:unresolved, issuesLimit 10000. Число строк ответа, а не сумма open issue events за окно, как в текущем дашборде на экспортёре. Трансформация groupBy считает строки по Status.",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "issues",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "issuesQuery": "is:unresolved",
+          "issuesLimit": 10000
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Status": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "ID": {
+                "aggregations": [
+                  "count"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Total events (last 24h)",
+      "description": "StatsV2 (Sentry stats_v2), field sum(quantity), category error, без groupBy. Считает Sentry, а не rate() по записанным метрикам: единицы — события за интервал (1h), сумма за 24 ч.",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "statsV2",
+          "projectIds": [
+            "${project}"
+          ],
+          "statsFields": [
+            "sum(quantity)"
+          ],
+          "statsCategory": [
+            "error"
+          ],
+          "statsGroupBy": [],
+          "statsOutcome": [],
+          "statsReason": [],
+          "statsInterval": "1h"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Events by outcome (last 24h)",
+      "description": "StatsV2, groupBy outcome: accepted, filtered и т.д. Не аналог sentry_issues_bucket, но показывает, сколько событий Sentry принял и сколько отбросил; на экспортёре такого разреза нет.",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "statsV2",
+          "projectIds": [
+            "${project}"
+          ],
+          "statsFields": [
+            "sum(quantity)"
+          ],
+          "statsCategory": [
+            "error"
+          ],
+          "statsGroupBy": [
+            "outcome"
+          ],
+          "statsOutcome": [],
+          "statsReason": [],
+          "statsInterval": "1h"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Events per hour (Sentry stats)",
+      "description": "StatsV2, sum(quantity), category error, без groupBy. В текущем дашборде — rate(sentry_events_total[30m]) в событиях/с; здесь — события за часовой интервал, как их считает Sentry.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "statsV2",
+          "projectIds": [
+            "${project}"
+          ],
+          "statsFields": [
+            "sum(quantity)"
+          ],
+          "statsCategory": [
+            "error"
+          ],
+          "statsGroupBy": [],
+          "statsOutcome": [],
+          "statsReason": [],
+          "statsInterval": "1h"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Events by outcome",
+      "description": "StatsV2, groupBy outcome. В текущем дашборде аналога нет. Панели Events Stats на этом стенде не работают: Sentry 26 больше не пишет в legacy events, а upstream PR #777 (fix Events Stats для нового dataset) ещё не влит.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "statsV2",
+          "projectIds": [
+            "${project}"
+          ],
+          "statsFields": [
+            "sum(quantity)"
+          ],
+          "statsCategory": [
+            "error"
+          ],
+          "statsGroupBy": [
+            "outcome"
+          ],
+          "statsOutcome": [],
+          "statsReason": [],
+          "statsInterval": "1h"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Open issues by project",
+      "description": "Issues + трансформация groupBy (Project.Slug, count ID). Прямого временного ряда числа открытых issue по проектам плагин не строит: Issues API отдаёт только список, поэтому это срез на момент refresh.",
+      "type": "table",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "issues",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "issuesQuery": "is:unresolved",
+          "issuesLimit": 10000
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Project.Slug": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "ID": {
+                "aggregations": [
+                  "count"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Events by project (last 1000)",
+      "description": "Events + трансформация groupBy (project, count id). Ограничено eventsLimit 1000: цифра — сколько событий в выборке, а не полный счёт за 24 ч. Story StatsV2 с groupBy project Series не отдаёт (только totals), поэтому разрез только так.",
+      "type": "table",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "events",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "eventsQuery": "",
+          "eventsFields": [
+            "id",
+            "project"
+          ],
+          "eventsLimit": 1000
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "project": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "ID": {
+                "aggregations": [
+                  "count"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Events by release (last 1000)",
+      "description": "Events + groupBy release. Это события по релизам, а не issue: Issues API не отдаёт release у issue, поэтому «New issues by release» из текущего дашборда не воспроизводится. Ограничение — eventsLimit 1000.",
+      "type": "table",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "events",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "eventsQuery": "",
+          "eventsFields": [
+            "id",
+            "release"
+          ],
+          "eventsLimit": 1000
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "release": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "ID": {
+                "aggregations": [
+                  "count"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Open issues (list)",
+      "description": "Issues API, is:unresolved. Видно, что именно считается в панели Total number of New Issues: ID, ShortID, Title, Count, Project.Slug, FirstSeen.",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "issues",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "issuesQuery": "is:unresolved",
+          "issuesLimit": 100
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "renameByName": {},
+            "indexByName": {
+              "ShortID": 0,
+              "Title": 1,
+              "Count": 2,
+              "Project.Slug": 3,
+              "Status": 4,
+              "FirstSeen": 5,
+              "LastSeen": 6
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Recent events (last 100)",
+      "description": "Events API: id, timestamp, message, project, release. Работает на Sentry 26 (в отличие от Events Stats) и показывает, что события дошли до ingest и Snuba.",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "datasource": {
+        "type": "grafana-sentry-datasource",
+        "uid": "${DS_SENTRY}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-sentry-datasource",
+            "uid": "${DS_SENTRY}"
+          },
+          "queryType": "events",
+          "projectIds": [
+            "${project}"
+          ],
+          "environments": [
+            "${environment}"
+          ],
+          "eventsQuery": "",
+          "eventsFields": [
+            "id",
+            "timestamp",
+            "message",
+            "project",
+            "release"
+          ],
+          "eventsLimit": 100
+        }
+      ]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 40,
+  "tags": [
+    "sentry",
+    "grafana-sentry-datasource"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Sentry datasource",
+        "multi": false,
+        "name": "DS_SENTRY",
+        "options": [],
+        "query": "grafana-sentry-datasource",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "allValue": "",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-sentry-datasource",
+          "uid": "${DS_SENTRY}"
+        },
+        "definition": "{\"type\":\"projects\"}",
+        "includeAll": true,
+        "label": "project",
+        "multi": true,
+        "name": "project",
+        "options": [],
+        "query": {
+          "type": "projects"
+        },
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "allValue": "",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-sentry-datasource",
+          "uid": "${DS_SENTRY}"
+        },
+        "definition": "{\"type\":\"environments\"}",
+        "includeAll": true,
+        "label": "environment",
+        "multi": true,
+        "name": "environment",
+        "options": [],
+        "query": {
+          "type": "environments"
+        },
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Sentry Issues & Events via grafana-sentry-datasource",
+  "uid": "sentry-issues-events-via-datasource",
+  "version": 1,
+  "weekStart": ""
+}
