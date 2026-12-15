@@ -6,6 +6,15 @@
 # (k8s/priority-class.yaml) и не вытесняются нагрузкой Sentry.
 grafana:
   priorityClassName: vmks-critical
+  # RWO-том (persistence ниже) приклеен к зоне узла, а Deployment по умолчанию
+  # катится стратегией RollingUpdate: новый под встаёт на другой узел, не
+  # может приаттачить тот же PVC и висит в Init:0/1 с
+  # `Multi-Attach error for volume ... Volume is already used by pod(s)`.
+  # Recreate сначала гасит старый под, поэтому аттач проходит. Проверено на
+  # стенде 15.12.2026: без Recreate обычный `helm upgrade` (добавление плагина
+  # в values) 15 минут висел на Multi-Attach.
+  deploymentStrategy:
+    type: Recreate
   # Поды не должны держаться на мёртвом узле дефолтные 300 с: у Grafana
   # зональный PVC, поэтому 60 с — порог, после которого планировщик
   # перестаёт считать под живым.
