@@ -79,4 +79,3 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository }}:${{ matrix.image }}-${{ needs.release.outputs.version }}
             ghcr.io/${{ github.repository }}:${{ matrix.image }}-latest
-

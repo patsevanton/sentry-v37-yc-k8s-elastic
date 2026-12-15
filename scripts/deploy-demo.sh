@@ -17,7 +17,7 @@
 #   SENTRY_URL=http://sentry.1.2.3.4.sslip.io ./scripts/deploy-demo.sh
 #
 # Переменные:
-#   SENTRY_URL        — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
+#   SENTRY_URL        — адрес Sentry (по умолчанию `terraform -chdir=terraform output -raw sentry_url`)
 #   SENTRY_ORG        — организация в Sentry (по умолчанию sentry)
 #   SENTRY_TEAM       — команда в Sentry (по умолчанию sentry)
 #   DEMO_NAMESPACE_*  — переопределение namespace'ов демо-клиентов
@@ -31,9 +31,9 @@ SENTRY_TEAM="${SENTRY_TEAM:-sentry}"
 PYTHON_NAMESPACE="${DEMO_NAMESPACE_PYTHON:-demo-python}"
 NODE_NAMESPACE="${DEMO_NAMESPACE_NODE:-demo-nodejs}"
 
-SENTRY_URL="${SENTRY_URL:-$(terraform output -raw sentry_url 2>/dev/null || true)}"
+SENTRY_URL="${SENTRY_URL:-$(terraform -chdir=terraform output -raw sentry_url 2>/dev/null || true)}"
 if [[ -z "${SENTRY_URL}" ]]; then
-  echo "ERROR: не задан SENTRY_URL и terraform output sentry_url пуст" >&2
+  echo "ERROR: не задан SENTRY_URL и terraform -chdir=terraform output sentry_url пуст" >&2
   exit 1
 fi
 SENTRY_URL="${SENTRY_URL%/}"

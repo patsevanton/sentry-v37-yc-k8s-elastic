@@ -44,7 +44,7 @@
 #     --drop-timeout 600 --stabilize-timeout 600 --yes
 #
 # Переменные:
-#   SENTRY_URL          — адрес Sentry (по умолчанию `terraform output -raw sentry_url`)
+#   SENTRY_URL          — адрес Sentry (по умолчанию `terraform -chdir=terraform output -raw sentry_url`)
 #   CH_CLUSTER          — имя кластера ClickHouse (по умолчанию sentry-cluster)
 #   PG_CLUSTER          — имя кластера Managed PostgreSQL (по умолчанию sentry-pg-managed)
 #   REDIS_CLUSTER       — имя кластера Managed Valkey (по умолчанию sentry-redis-managed)
@@ -196,7 +196,7 @@ fi
 sentry_url() {
   local url="${SENTRY_URL:-}" ip
   if [[ -z "${url}" ]]; then
-    ip="$(terraform output -raw ingress_public_ip 2>/dev/null || true)"
+    ip="$(terraform -chdir=terraform output -raw ingress_public_ip 2>/dev/null || true)"
     if [[ -z "${ip}" ]]; then
       ip="$(kubectl -n traefik get svc traefik \
         -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
