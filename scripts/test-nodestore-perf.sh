@@ -162,8 +162,8 @@ fi
 if [[ -z "$DSNS" && "$PROJECTS" -gt 0 ]]; then
   [[ "$PROJECTS" =~ ^[0-9]+$ && "$PROJECTS" -ge 1 ]] \
     || die "--projects должен быть целым числом >= 1"
-  SENTRY_URL_IN="${SENTRY_URL:-$(terraform output -raw sentry_url 2>/dev/null || true)}"
-  [[ -n "$SENTRY_URL_IN" ]] || die "--projects требует SENTRY_URL (или terraform output sentry_url)"
+  SENTRY_URL_IN="${SENTRY_URL:-$(terraform -chdir=terraform output -raw sentry_url 2>/dev/null || true)}"
+  [[ -n "$SENTRY_URL_IN" ]] || die "--projects требует SENTRY_URL (или terraform -chdir=terraform output sentry_url)"
   SENTRY_URL="${SENTRY_URL_IN%/}" \
     bash scripts/bootstrap-perf-projects.sh "$PROJECTS" >/tmp/opencode/perf-dsns.txt \
     || die "не удалось создать perf-проекты"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Preflight по квотам облака перед `terraform apply`.
+# Preflight по квотам облака перед `terraform -chdir=terraform apply`.
 #
-# Зачем: `terraform apply` идёт 15–20 минут, создаёт сеть, кластер Kubernetes
+# Зачем: `terraform -chdir=terraform apply` идёт 15–20 минут, создаёт сеть, кластер Kubernetes
 # и Managed PostgreSQL, и только на Valkey падает с `not enough quota`. К тому
 # моменту половина стенда уже создана и занимает квоту, а причина видна лишь
 # в последней строке лога. Скрипт проверяет те квоты, в которые стенд упирается
@@ -18,7 +18,7 @@
 #   compute.instanceCores.count.ru-central1-e = 32 vCPU, запрос на 64 в
 #   обработке (atd7rv89qt836ti0q8r8); после согласования поставить 4 и для E;
 #   тома Kafka/ClickHouse/Keeper — ~160 GiB на зону сверх boot-дисков.
-# Если меняете пресеты или max узлов в k8s.tf — правьте константы ниже.
+# Если меняете пресеты или max узлов в terraform/k8s.tf — правьте константы ниже.
 #
 # Использование:
 #   ./scripts/check-quotas.sh                # квота папки из yc config
@@ -104,7 +104,7 @@ if [[ ${#failures[@]} -gt 0 ]]; then
   printf '  - %s\n' "${failures[@]}" >&2
   echo
   echo "Поднимите квоты в облаке ${CLOUD_ID} или уменьшите пресеты/узлы." >&2
-  echo "Без этого terraform apply упадёт в середине и оставит половину стенда." >&2
+  echo "Без этого terraform -chdir=terraform apply упадёт в середине и оставит половину стенда." >&2
   exit 1
 fi
 

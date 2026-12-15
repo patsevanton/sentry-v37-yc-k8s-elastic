@@ -8,44 +8,44 @@
 
 | Компонент | Технология | Где управляется | Namespace |
 |-----------|-----------|-----------------|-----------|
-| Sentry App | Helm chart `sentry/sentry` v37.1.1 | `values_sentry.yaml.tpl`, `templatefile.tf` | `sentry` |
-| PostgreSQL | Yandex Managed PostgreSQL | `postgresql-managed.tf` | — (внешний) |
-| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `redis-managed.tf` | — (внешний) |
+| Sentry App | Helm chart `sentry/sentry` v37.1.1 | `values_sentry.yaml.tpl`, `terraform/templatefile.tf` | `sentry` |
+| PostgreSQL | Yandex Managed PostgreSQL | `terraform/postgresql-managed.tf` | — (внешний) |
+| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `terraform/redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.4.0 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
-| Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `s3.tf` | — (внешний) |
+| Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `terraform/s3.tf` | — (внешний) |
 | Autoscaling | KEDA v2.21.1 | Helm `kedacore/keda` | `keda` |
 | Monitoring | VictoriaMetrics K8s Stack v0.100.2 | `vmks-values.yaml.tftpl`, `k8s/` | `vmks` |
-| Ingress / DNS | Terraform managed | `ip-dns.tf`, Terraform outputs | — |
-| Infra (VPC, K8S) | Terraform | `*.tf` в корне | — |
+| Ingress / DNS | Terraform managed | `terraform/ip-dns.tf`, Terraform outputs | — |
+| Infra (VPC, K8S) | Terraform | `terraform/*.tf` | — |
 
 ## Architecture
 
 - **Infrastructure as Code**: Terraform (Yandex Cloud provider)
 - **Orchestration**: Kubernetes (Yandex Managed Kubernetes)
 - **Application**: Sentry v37.1.1 через Helm-чарт `sentry/sentry`
-- **Database**: Yandex Managed PostgreSQL (Terraform, `postgresql-managed.tf`)
-- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `redis-managed.tf`)
+- **Database**: Yandex Managed PostgreSQL (Terraform, `terraform/postgresql-managed.tf`)
+- **Cache/Buffer**: Yandex Managed Service for Valkey (Terraform, `terraform/redis-managed.tf`)
 - **Analytics DB**: ClickHouse (Altinity clickhouse-operator, k8s, namespace `clickhouse`)
 - **Message Broker**: Kafka (Strimzi в k8s, namespace `kafka`; для чарта Sentry — внешняя Kafka)
 - **Nodestore**: S3 (Yandex Object Storage, плагин `getsentry/sentry-nodestore-s3`; чарт 37, `nodestore.backend: s3`)
 - **Object Storage**: S3 (Yandex Object Storage): filestore для артефактов и nodestore для сырых событий
 - **Autoscaling**: KEDA (по Kafka lag)
 - **Monitoring**: VictoriaMetrics K8s Stack (VMCluster: vmstorage/vmselect/vminsert, VMAgent, Grafana)
-- **DNS/IP**: Terraform managed (`ip-dns.tf`)
+- **DNS/IP**: Terraform managed (`terraform/ip-dns.tf`)
 
 ## Key Files / Ключевые файлы
 
 | Файл | Назначение | Когда менять |
 |------|-----------|--------------|
 | `values_sentry.yaml.tpl` | Шаблон Helm values для Sentry | При изменении конфигурации Sentry, БД, Kafka, ClickHouse, S3 |
-| `templatefile.tf` | Генерация `values_sentry.yaml` из шаблона | При добавлении новых переменных в шаблон |
+| `terraform/templatefile.tf` | Генерация `values_sentry.yaml` из шаблона | При добавлении новых переменных в шаблон |
 | `values_sentry.yaml` | Сгенерированный Helm values | **НЕ редактировать вручную** — только через Terraform |
 | `vmks-values.yaml.tftpl` | Шаблон Helm values для VictoriaMetrics K8s Stack (генерируется через Terraform) | При изменении мониторинга |
 | `vmks-values.yaml` | Сгенерированный Helm values для VictoriaMetrics | **НЕ редактировать вручную** — только через Terraform |
-| `ip-dns.tf` | DNS-записи и IP ingress | При изменении сетевой доступности |
-| `redis-managed.tf` | Yandex Managed Valkey: кластер, пароль, Secret `managed-redis-credentials` | При изменении Redis, пресета или топологии |
-| `*.tf` (остальные) | Terraform-ресурсы (VPC, K8S, MDB, S3) | При изменении инфраструктуры |
+| `terraform/ip-dns.tf` | DNS-записи и IP ingress | При изменении сетевой доступности |
+| `terraform/redis-managed.tf` | Yandex Managed Valkey: кластер, пароль, Secret `managed-redis-credentials` | При изменении Redis, пресета или топологии |
+| `terraform/*.tf` (остальные) | Terraform-ресурсы (VPC, K8S, MDB, S3) | При изменении инфраструктуры |
 | `k8s/` | Kubernetes-манифесты (мониторинг, DNS, exporters) | При изменении объектов вне Helm |
 | `k8s/clickhouse/` | ClickHouseInstallation CRD для clickhouse-operator | При изменении конфигурации ClickHouse |
 | `k8s/strimzi/` | Kafka: `KafkaNodePool`/`Kafka`/`KafkaUser`, PDB, JMX-метрики, VMPodScrape | При изменении конфигурации Kafka |
@@ -60,12 +60,12 @@
 
 ## Key Commands
 
-- `terraform init` — инициализация Terraform
+- `terraform -chdir=terraform init` — инициализация Terraform
 - `./scripts/validate-manifests.sh` — проверка `k8s/` и `demo/` через kubeconform и yamllint (кластер не нужен)
-- `terraform plan` — план изменений инфраструктуры
-- `terraform apply` — применение инфраструктуры
-- `terraform output -raw ingress_public_ip` — получить внешний IP ingress
-- `terraform output -raw monitoring_api_key` — получить API-ключ мониторинга (sensitive)
+- `terraform -chdir=terraform plan` — план изменений инфраструктуры
+- `terraform -chdir=terraform apply` — применение инфраструктуры
+- `terraform -chdir=terraform output -raw ingress_public_ip` — получить внешний IP ingress
+- `terraform -chdir=terraform output -raw monitoring_api_key` — получить API-ключ мониторинга (sensitive)
 - `kubectl apply -f k8s/secret-yc-monitoring-api-key.yaml` — создать K8S Secret с bearer-токеном мониторинга
 - `helm upgrade --install strimzi-cluster-operator strimzi/strimzi-kafka-operator --version 1.4.0 -n strimzi --set watchAnyNamespace=true --wait --timeout=10m` — установка оператора Strimzi
 - `kubectl -n kafka get kafka kafka-cluster` — проверка кластера Kafka (READY=True, KRaft)
@@ -99,11 +99,11 @@
 - NEVER удалять файлы без подтверждения
 - NEVER коммитить секреты, токены, пароли (.env, credentials, terraform.tfstate)
 - NEVER запрашивать IAM-токен Яндекс.Облака (YC IAM token) у пользователя — это чувствительный секрет с коротким сроком жизни
-- ALWAYS проверять `terraform plan` перед `terraform apply`
+- ALWAYS проверять `terraform -chdir=terraform plan` перед `terraform -chdir=terraform apply`
 - ALWAYS делать git checkpoint перед крупными изменениями инфраструктуры
 - Одна задача за раз. НЕ делать несколько изменений одновременно
 - Если не уверен — СПРОСИ, не угадывай
-- При изменении `values_sentry.yaml.tpl` помни: файл генерируется через `templatefile.tf` — проверяй шаблоны переменных
+- При изменении `values_sentry.yaml.tpl` помни: файл генерируется через `terraform/templatefile.tf` — проверяй шаблоны переменных
 - ClickHouse работает в k8s через clickhouse-operator — проверяй CRD ClickHouseInstallation при изменениях
 - При изменении namespace для clickhouse-operator проверяй, что `ClickHouseOperatorConfiguration` содержит нужные watched namespaces до запуска operator'а (operator не подхватывает изменения динамически — нужен рестарт пода)
 - Демо-клиенты устанавливаются только скриптом `./scripts/deploy-demo.sh` и только по явному запросу пользователя: скрипт сам создаёт проекты в Sentry, выпускает DSN, кладёт их в Secret'ы и применяет Deployment/Service. Не деплой их вручную и не подставляй DSN руками
@@ -128,7 +128,7 @@
 
 ## File Structure
 
-- `*.tf` — Terraform-конфигурация инфраструктуры в корне
+- `terraform/*.tf` — Terraform-конфигурация инфраструктуры
 - `values_sentry.yaml.tpl` — шаблон Helm values для Sentry (генерируется через Terraform)
 - `values_sentry.yaml` — сгенерированный файл (НЕ редактировать вручную)
 - `k8s/` — Kubernetes-манифесты (мониторинг, DNS, exporters)
@@ -161,7 +161,7 @@
 справочник для агента.
 
 - Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
-  (`k8s-node-group-a/d/e` в `k8s.tf`), по одной node group на зону. Зона
+  (`k8s-node-group-a/d/e` в `terraform/k8s.tf`), по одной node group на зону. Зона
   `ru-central1-b` не работает, в `ru-central1-f` не хватает свободных
   ресурсов.
 - Узел: 16 vCPU, 64 GiB RAM, boot-диск `network-ssd` 50 GiB, `preemptible`.
@@ -178,7 +178,7 @@
   `mdb.cpu.count` — 32 (нужно 24), `mdb.memory.size` — 128 GiB (нужно 96),
   `mdb.ssd.size` — 4 TiB (нужно 192 GiB). 24 vCPU — это Managed PostgreSQL
   `s2.small` (3 × 4 vCPU) плюс Valkey `hm3-c4-m16` (3 × 4 vCPU), запас 8;
-  ниже 24 `terraform apply` падает на создании Valkey после Kubernetes и
+  ниже 24 `terraform -chdir=terraform apply` падает на создании Valkey после Kubernetes и
   PostgreSQL. Расчёт — `scripts/check-quotas.sh`, запускать до `apply`.
 - Тома на зону, все `network-ssd`: брокер Kafka 100 GiB, контроллер Kafka
   10 GiB, реплика ClickHouse 40 GiB, Keeper 10 GiB, vmstorage 10 GiB,

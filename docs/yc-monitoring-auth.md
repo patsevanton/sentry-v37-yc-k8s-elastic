@@ -4,7 +4,7 @@
 
 Terraform автоматически создаёт:
 
-1. **Сервисный аккаунт** `monitoring-viewer-sa` с ролью `monitoring.viewer` ([monitoring.tf](../monitoring.tf))
+1. **Сервисный аккаунт** `monitoring-viewer-sa` с ролью `monitoring.viewer` ([terraform/monitoring.tf](../terraform/monitoring.tf))
 2. **API-ключ** этого сервисного аккаунта (`yandex_iam_service_account_api_key`) — пригоден как bearer-токен
 3. **K8S Secret** `yc-monitoring-api-key` в namespace `vmks` — из шаблона [k8s/secret-yc-monitoring-api-key.yaml.tpl](../k8s/secret-yc-monitoring-api-key.yaml.tpl)
 
@@ -21,5 +21,5 @@ VMAgent эти данные не использует. Сервисный акк
 
 ## См. также
 
-- [`monitoring.tf`](../monitoring.tf) — создание сервисного аккаунта, API-ключа и K8S Secret.
+- [`terraform/monitoring.tf`](../terraform/monitoring.tf) — создание сервисного аккаунта, API-ключа и K8S Secret.
 - [`k8s/secret-yc-monitoring-api-key.yaml.tpl`](../k8s/secret-yc-monitoring-api-key.yaml.tpl) — шаблон K8S Secret.

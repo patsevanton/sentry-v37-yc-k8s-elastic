@@ -44,24 +44,24 @@ output "monitoring_api_key" {
 }
 
 locals {
-  vmks_values = templatefile("${path.module}/vmks-values.yaml.tftpl", {
+  vmks_values = templatefile("${path.module}/../vmks-values.yaml.tftpl", {
     ingress_public_ip = local.ingress_public_ip
   })
 }
 
 resource "local_file" "write_vmks_values" {
   content         = local.vmks_values
-  filename        = "${path.module}/vmks-values.yaml"
+  filename        = "${path.module}/../vmks-values.yaml"
   file_permission = "0644"
 }
 
 locals {
-  secret_yc_monitoring_api_key = templatefile("${path.module}/k8s/secret-yc-monitoring-api-key.yaml.tpl", {
+  secret_yc_monitoring_api_key = templatefile("${path.module}/../k8s/secret-yc-monitoring-api-key.yaml.tpl", {
     monitoring_api_key = yandex_iam_service_account_api_key.monitoring_api_key.secret_key
   })
 }
 
 resource "local_file" "write_secret_yc_monitoring_api_key" {
   content  = local.secret_yc_monitoring_api_key
-  filename = "${path.module}/k8s/secret-yc-monitoring-api-key.yaml"
+  filename = "${path.module}/../k8s/secret-yc-monitoring-api-key.yaml"
 }

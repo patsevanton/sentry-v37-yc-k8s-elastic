@@ -1,6 +1,6 @@
 resource "local_file" "write_sentry_config" {
   content         = local.sentry_config
-  filename        = "values_sentry.yaml"
+  filename        = "${path.module}/../values_sentry.yaml"
   file_permission = "0644"
 }
 
@@ -104,7 +104,7 @@ locals {
     }
   }
 
-  sentry_config = templatefile("${path.module}/values_sentry.yaml.tpl", {
+  sentry_config = templatefile("${path.module}/../values_sentry.yaml.tpl", {
     sentry_admin_password         = local.sentry_admin_password
     user_email                    = "admin@sentry.local"
     ingress_public_ip             = local.ingress_public_ip
@@ -158,12 +158,12 @@ locals {
     sentry_hooks_active_deadline_seconds = 7200
   })
 
-  managed_pg_credentials_config = templatefile("${path.module}/k8s/managed-pg-credentials.yaml.tpl", {
+  managed_pg_credentials_config = templatefile("${path.module}/../k8s/managed-pg-credentials.yaml.tpl", {
     secret_name = "managed-pg-credentials"
     password    = local.managed_pg_user_password_effective
   })
 
-  managed_redis_credentials_config = templatefile("${path.module}/k8s/managed-redis-credentials.yaml.tpl", {
+  managed_redis_credentials_config = templatefile("${path.module}/../k8s/managed-redis-credentials.yaml.tpl", {
     secret_name = "managed-redis-credentials"
     password    = local.managed_redis_password_effective
   })
@@ -171,13 +171,13 @@ locals {
 
 resource "local_file" "write_managed_pg_credentials" {
   content         = local.managed_pg_credentials_config
-  filename        = "${path.module}/k8s/managed-pg-credentials.yaml"
+  filename        = "${path.module}/../k8s/managed-pg-credentials.yaml"
   file_permission = "0600"
 }
 
 resource "local_file" "write_managed_redis_credentials" {
   content         = local.managed_redis_credentials_config
-  filename        = "${path.module}/k8s/managed-redis-credentials.yaml"
+  filename        = "${path.module}/../k8s/managed-redis-credentials.yaml"
   file_permission = "0600"
 }
 
