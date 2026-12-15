@@ -192,7 +192,7 @@ Control-plane компоненты Yandex Managed K8s (`kube-controller-manager`
 
 Нужен уже установленный **Traefik** с классом `traefik` или Gateway API.
 
-Terraform ставит Traefik сам (`helm_release.traefik` в `terraform/k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.2.0**: чарт и image лежат в `ghcr.io`, который доступен из кластера.
+Terraform ставит Traefik сам (`helm_release.traefik` в `terraform/k8s.tf`) из OCI-чарта `oci://ghcr.io/traefik/helm/traefik` версии **43.3.0**: чарт и image лежат в `ghcr.io`, который доступен из кластера.
 
 Контроллер ставится в **двух репликах** с жёстким `topologySpreadConstraints` по зоне (`DoNotSchedule`, `maxSkew: 1`). С одной репликой отказ её зоны роняет весь внешний доступ к Sentry и Grafana: на тесте отказа зоны (§10) адрес не отвечал ~80 с, пока под не переехал на живой узел. PDB (`minAvailable: 1`) не даёт вытеснить обе реплики при `drain`.
 
