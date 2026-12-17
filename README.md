@@ -878,7 +878,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 
 ### 10. Отказ зоны: тест устойчивости
 
-Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-e`), по одной node group в каждой. Отказ зоны моделируется тремя способами:
+Стенд занимает три зоны (`ru-central1-a`, `ru-central1-d`, `ru-central1-f`), по одной node group в каждой. Отказ зоны моделируется тремя способами:
 
 - `--method stop` (по умолчанию) — остановка ВМ узла: `yc compute instance stop --id`. Гость гасится штатно, сокеты закрываются `FIN`/`RST`, клиент сразу видит обрыв. Проверяется сценарий «узел пропал»: managed node group пересоздаёт ВМ, поды возвращаются.
 - `--method drop` — сетевая изоляция всей зоны через `iptables DROP`. На узлах зоны поднимается DaemonSet [k8s/chaos/zone-isolate-daemonset.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/zone-isolate-daemonset.yaml), который ставит `DROP` на `INPUT`, `OUTPUT` и `FORWARD` и снимает правила сам через `--drop-timeout`. Пакеты пропадают молча: клиент висит до сетевого или прикладного таймаута, kubelet теряет apiserver и узел уходит в `NotReady`. Это ближе к реальной потере зоны — именно в таких условиях проявляются ошибки автоматического переключения ([разбор на стенде Mindbox](https://habr.com/ru/companies/mindbox/articles/1114600/)).
@@ -903,7 +903,7 @@ kubectl -n chaos-mesh delete networkchaos delay-clickhouse
 ./scripts/test-zone-failure.sh --zone ru-central1-a
 
 # без вопросов, для автоматизации
-./scripts/test-zone-failure.sh --zone ru-central1-e --yes
+./scripts/test-zone-failure.sh --zone ru-central1-f --yes
 
 # снять замер отказа и не ждать возврата узла
 ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
@@ -986,8 +986,8 @@ Sentry с темпом `--load-rps` (по умолчанию 1 событие/с
 Сценарий «отказ зоны под нагрузкой» — тот же тест с ненулевым темпом:
 
 ```bash
-# 20 событий/с на DSN демо-клиента, вся зона E изолирована на 600 с
-./scripts/test-zone-failure.sh --zone ru-central1-e --method drop \
+# 20 событий/с на DSN демо-клиента, вся зона F изолирована на 600 с
+./scripts/test-zone-failure.sh --zone ru-central1-f --method drop \
   --drop-timeout 600 --load-rps 20 --yes
 
 # свой DSN вместо Secret демо-клиента
@@ -1007,9 +1007,9 @@ Sentry с темпом `--load-rps` (по умолчанию 1 событие/с
 | ClickHouse (1 shard × 3 реплики) | под в отказавшей зоне пропадает, две живые реплики продолжают принимать запись и чтение | `system.clusters` показывает 2 живых хоста; в окне отказа возможны ошибки на переключении реплики, дальше запросы идут |
 | ClickHouse Keeper | остаются два голоса из трёх | `SELECT count() FROM system.zookeeper WHERE path = '/'` отвечает |
 | Kafka | в зоне теряются один брокер и один контроллер, остаются 2 + 2 | запись с `acks=all` не останавливается, `under-replicated partitions` больше нуля в окне отказа и возвращается к нулю после |
-| Managed PostgreSQL | три хоста в A, D и E (мастер и две реплики); при потере зоны остаются два хоста, managed-сервис переводит мастера | Sentry переподключается через особый FQDN мастера `c-<id>.rw.mdb.yandexcloud.net`; скрипт дополнительно уводит мастера из отказавшей зоны, потому что хост базы — отдельная ВМ |
+| Managed PostgreSQL | три хоста в A, D и F (мастер и две реплики); при потере зоны остаются два хоста, managed-сервис переводит мастера | Sentry переподключается через особый FQDN мастера `c-<id>.rw.mdb.yandexcloud.net`; скрипт дополнительно уводит мастера из отказавшей зоны, потому что хост базы — отдельная ВМ |
 | Sentry | поды отказавшей зоны перезапускаются на живых узлах, `web` и `relay` масштабируются HPA | UI и ingest отвечают после возврата узла; в окне отказа возможны 5xx и таймауты, клиенты их ретраят |
-| Redis | Yandex Managed Valkey: мастер и две реплики в A, D и E, failover переключает сервис, особый FQDN мастера не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
+| Redis | Yandex Managed Valkey: мастер и две реплики в A, D и F, failover переключает сервис, особый FQDN мастера не меняется | Sentry переподключается сам; при failover теряется неотданный буфер (persistence off), принятые события уже в Kafka |
 | Traefik | две реплики контроллера в разных зонах (`DoNotSchedule`), балансировщик внешний | адрес Sentry резолвится и отвечает всё время, пока жива хотя бы одна зона с репликой |
 | Наблюдаемость | метрики с отказавшей зоны пропадают, но сбор идёт с живой реплики `vmagent`, а `kube_*` — с живой реплики `kube-state-metrics` | Grafana и vmselect на живых узлах отвечают, `vmstorage` и `vmselect` переживают потерю одной реплики |
 
@@ -1233,8 +1233,8 @@ threads по их DSN; `--dsns a,b,c` передаёт готовый списо
 | relay | HPA до 12 |
 | taskWorker | `ingest` — до 30 реплик по лагу (KEDA), requests 500m, лимит 3 CPU / 4 GiB |
 | snuba consumers | 1–12 реплик по лагу (KEDA) |
-| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 3 хоста в A, D и E, persistence off, `ALLKEYS_LRU` |
-| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 3 хоста в A, D и E |
+| Redis | Yandex Managed Valkey 9.1, `hm3-c4-m16`, 3 хоста в A, D и F, persistence off, `ALLKEYS_LRU` |
+| PostgreSQL | Managed PostgreSQL `s2.small` (4 vCPU / 16 GiB), 3 хоста в A, D и F |
 | ClickHouse | requests 2 CPU / 8 GiB, limits 8 / 24 GiB, том 40 GiB |
 
 Автоскейлинг распределён по типу нагрузки:
@@ -1525,7 +1525,7 @@ Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагру
 
 | Что покрыто | Чем |
 |---|---|
-| Отказ зоны `ru-central1-a/d/e` | `scripts/test-zone-failure.sh` (`stop`, `drop`, `nlb-disable`) |
+| Отказ зоны `ru-central1-a/d/f` | `scripts/test-zone-failure.sh` (`stop`, `drop`, `nlb-disable`) |
 | Отказ пода, брокера, реплики ClickHouse | Chaos Mesh (`k8s/chaos/`) |
 | Перегрузка ingest | `scripts/test-nodestore-perf.sh` и профили §11 |
 | Переполнение дисков Kafka, OOM подов | Лимиты в манифестах и алерты vmalert |
@@ -1553,14 +1553,14 @@ Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагру
 **Запас ёмкости на случай потери зоны.** Квоты зон, профиль нод и размеры
 томов — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда». Вывод,
 ради которого раздел написан: при потере зоны A или D две оставшиеся зоны
-подхватывают нагрузку только частично — в E запаса нет (квота по ядрам
+подхватывают нагрузку только частично — в F запаса нет (квота по ядрам
 целиком уходит на два узла), а в живой A/D остаётся половина квоты сверх
 текущих четырёх узлов, тогда как отказавшая зона несёт до своей квоты.
 Полный переезд трёх зон в две текущие квоты не помещается; для этого нужен
-запас в E — квота поднимается до 48 vCPU (запрос в quota-manager), и только
-после этого `max` в `k8s-node-group-e` можно вернуть с 2 на 3. «Переключаться»
-при потере региона сейчас некуда — это зафиксировано, чтобы не выяснялось в
-момент аварии.
+запас в F — квота должна быть выше 32 vCPU. Запросы на 36, 48 и 64 vCPU
+отклонены quota-manager 17.12.2026, поэтому `max` в `k8s-node-group-f`
+остаётся 2. «Переключаться» при потере региона сейчас некуда — это
+зафиксировано, чтобы не выяснялось в момент аварии.
 
 **Квота на managed-базы упирается раньше зональных.** На свежем облаке
 `terraform -chdir=terraform apply` доходит до создания Valkey и падает с `not enough quota`,
@@ -1573,7 +1573,6 @@ managed-базы, и зональные лимиты — и, если их не 
 ./scripts/check-quotas.sh
 ```
 
-На 10.12.2026 в quota-manager по зоне E висели два несогласованных запроса на
-ядра (64 и 48 vCPU) в статусе `PROCESSING`. Пока они не согласованы, в
-`terraform/k8s.tf` у E `min = max = 2`, а `scripts/check-quotas.sh` считает E по двум
-узлам.
+На 17.12.2026 в quota-manager квота зоны F — 32 vCPU; запросы на 36, 48 и
+64 vCPU отклонены. Поэтому в `terraform/k8s.tf` у F `min = max = 2`, а
+`scripts/check-quotas.sh` считает F по двум узлам.

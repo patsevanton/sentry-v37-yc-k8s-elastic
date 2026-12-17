@@ -38,10 +38,10 @@ resource "yandex_vpc_subnet" "sentry-d" {
   route_table_id = yandex_vpc_route_table.sentry_rt.id
 }
 
-resource "yandex_vpc_subnet" "sentry-e" {
+resource "yandex_vpc_subnet" "sentry-f" {
   folder_id      = local.folder_id
-  v4_cidr_blocks = ["10.0.5.0/24"]
-  zone           = "ru-central1-e"
+  v4_cidr_blocks = ["10.0.7.0/24"]
+  zone           = "ru-central1-f"
   network_id     = yandex_vpc_network.sentry.id
   route_table_id = yandex_vpc_route_table.sentry_rt.id
 }

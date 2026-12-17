@@ -133,21 +133,21 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_d" {
   }
 }
 
-resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
-  description = "Node group for the Managed Service for Kubernetes cluster in zone E"
-  name        = "k8s-node-group-e"
+resource "yandex_kubernetes_node_group" "k8s_node_group_f" {
+  description = "Node group for the Managed Service for Kubernetes cluster in zone F"
+  name        = "k8s-node-group-f"
   cluster_id  = yandex_kubernetes_cluster.sentry.id
   version     = "1.35"
 
-  # Все узлы стенда используют network-ssd (HDD в зоне E не выделяют).
+  # Все узлы стенда используют network-ssd (HDD в зоне F не выделяют).
   # Узел того же профиля, что в A и D: 16 vCPU / 64 GiB.
   #
-  # min = 2, max = 2: фактическая квота зоны E — 32 vCPU
-  # (compute.instanceCores.count.ru-central1-e), это два узла по 16 vCPU.
-  # Запрос на 64 vCPU (atd7rv89qt836ti0q8r8 от 2026-12-08) в обработке; квоты
-  # памяти (256 GiB) и SSD зоны D (400 GiB) тем же запросом уже согласованы.
-  # После согласования квоты по ядрам поднять min/max до 3/4, вернуть в
-  # scripts/check-quotas.sh четыре узла для E и обновить README/AGENTS.md.
+  # min = 2, max = 2: фактическая квота зоны F — 32 vCPU
+  # (compute.instanceCores.count.ru-central1-f), это два узла по 16 vCPU.
+  # Запросы на 36, 48 и 64 vCPU отклонены quota-manager сообщением «В
+  # настоящий момент квота не может быть выделена». Если квоту поднимут до
+  # 64 vCPU, можно перейти на min/max 3/4, как в A и D, и обновить
+  # scripts/check-quotas.sh, README и AGENTS.md.
   scale_policy {
     auto_scale {
       min     = 2
@@ -157,7 +157,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
   }
 
   allocation_policy {
-    location { zone = local.subnet_e_zone }
+    location { zone = local.subnet_f_zone }
   }
 
   instance_template {
@@ -166,7 +166,7 @@ resource "yandex_kubernetes_node_group" "k8s_node_group_e" {
     network_interface {
       nat = false
       subnet_ids = [
-        local.subnet_e_id
+        local.subnet_f_id
       ]
     }
 
@@ -210,7 +210,7 @@ resource "helm_release" "traefik" {
     yandex_kubernetes_cluster.sentry,
     yandex_kubernetes_node_group.k8s_node_group_a,
     yandex_kubernetes_node_group.k8s_node_group_d,
-    yandex_kubernetes_node_group.k8s_node_group_e
+    yandex_kubernetes_node_group.k8s_node_group_f
   ]
 
   values = [

@@ -35,7 +35,7 @@
 #
 # Использование:
 #   ./scripts/test-zone-failure.sh --zone ru-central1-a
-#   ./scripts/test-zone-failure.sh --zone ru-central1-e --yes
+#   ./scripts/test-zone-failure.sh --zone ru-central1-f --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --no-restore --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-d --method drop --yes
 #   ./scripts/test-zone-failure.sh --zone ru-central1-a --method nlb-disable --yes
