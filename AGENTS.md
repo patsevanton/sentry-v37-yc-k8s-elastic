@@ -10,7 +10,7 @@
 |-----------|-----------|-----------------|-----------|
 | Sentry App | Helm chart `sentry/sentry` v37.1.1 | `values_sentry.yaml.tpl`, `terraform/templatefile.tf` | `sentry` |
 | PostgreSQL | Yandex Managed PostgreSQL | `terraform/postgresql-managed.tf` | — (внешний) |
-| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/E) | `terraform/redis-managed.tf` | — (внешний) |
+| Redis | Yandex Managed Service for Valkey 9.1 (3 хоста, A/D/F) | `terraform/redis-managed.tf` | — (внешний) |
 | ClickHouse | Altinity clickhouse-operator (1 shard × 3 replicas + Keeper) | `k8s/clickhouse/` | `clickhouse` |
 | Kafka | Strimzi 1.4.0 (KRaft: 3 контроллера + 3 брокера) | `k8s/strimzi/`, Helm `strimzi/strimzi-kafka-operator` | `kafka` (оператор — `strimzi`) |
 | Object Storage (S3) | Yandex Object Storage: `sentry-filestore-*` (артефакты) и `sentry-nodestore-*` (сырые события) | `terraform/s3.tf` | — (внешний) |
@@ -162,20 +162,20 @@
 живут только здесь. README их не повторяет: он статья для читателя, а не
 справочник для агента.
 
-- Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-e`
-  (`k8s-node-group-a/d/e` в `terraform/k8s.tf`), по одной node group на зону. Зона
-  `ru-central1-b` не работает, в `ru-central1-f` не хватает свободных
-  ресурсов.
+- Узлы кластера — в `ru-central1-a`, `ru-central1-d`, `ru-central1-f`
+  (`k8s-node-group-a/d/f` в `terraform/k8s.tf`), по одной node group на зону. Зона
+  `ru-central1-b` не работает; `ru-central1-e` не используется.
 - Узел: 16 vCPU, 64 GiB RAM, boot-диск `network-ssd` 50 GiB, `preemptible`.
-  Autoscale: A — 3–4 (старт 4), D — 3–4 (старт 4), E — 2–2.
-- Квоты зон в `ru-cloud`: A и D — 96 vCPU, 256 GiB RAM, 400 GiB SSD; E —
-  `compute.instanceCores.count.ru-central1-e` = 32 vCPU, 256 GiB RAM,
-  400 GiB SSD. Отсюда `max = 4` в A и D (4 × 16 = 64 vCPU, 4 × 64 = 256 GiB,
-  200 GiB boot + ~173 GiB томов = ~373 GiB SSD) и `max = 2` в E (2 × 16 = 32
-  vCPU — квота выбирается целиком). Запрос на 64 vCPU для E
-  (`atd7rv89qt836ti0q8r8` от 2026-12-08) в обработке: после согласования —
-  `max = 4` в `k8s-node-group-e`, четыре узла для E в
-  `scripts/check-quotas.sh` и правка этого раздела.
+  Autoscale: A — 3–4 (старт 4), D — 3–4 (старт 4), F — 2–2.
+- Квоты зон в `ru-cloud`: A и D — 96 vCPU, 256 GiB RAM, 400 GiB SSD; F —
+  `compute.instanceCores.count.ru-central1-f` = 32 vCPU, 256 GiB RAM,
+  512 GiB SSD. Отсюда `max = 4` в A и D (4 × 16 = 64 vCPU, 4 × 64 = 256 GiB,
+  200 GiB boot + ~173 GiB томов = ~373 GiB SSD) и `max = 2` в F (2 × 16 = 32
+  vCPU — квота выбирается целиком). Запросы на 36, 48 и 64 vCPU для F
+  (`atdo2d09ep8ued05c006`, `atdv8vjoi5ldnbf8nbkq`, `atdor7jp2o2jnshgc0fb`
+  от 2026-12-17) отклонены quota-manager: «В настоящий момент квота не может
+  быть выделена». После увеличения квоты — `max = 4` в `k8s-node-group-f`,
+  четыре узла для F в `scripts/check-quotas.sh` и правка этого раздела.
 - Квоты managed-баз (уровень облака): `mdb.clusters.count` — 16 (нужно 2),
   `mdb.cpu.count` — 32 (нужно 24), `mdb.memory.size` — 128 GiB (нужно 96),
   `mdb.ssd.size` — 4 TiB (нужно 192 GiB). 24 vCPU — это Managed PostgreSQL
@@ -187,16 +187,16 @@
   vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB, taskbroker и
   symbolicator Sentry по 1 GiB — около 173 GiB сверх boot-дисков узлов.
 - Managed PostgreSQL — `s2.small` (4 vCPU / 16 GiB, диск 32 GiB SSD), три
-  хоста в A, D и E: мастер и две реплики.
+  хоста в A, D и F: мастер и две реплики.
 - Managed Valkey 9.1 — `hm3-c4-m16` (4 vCPU / 16 GiB на хост, диск 32 GiB
-  SSD), три хоста в A, D и E, persistence off, `ALLKEYS_LRU`.
+  SSD), три хоста в A, D и F, persistence off, `ALLKEYS_LRU`.
 - Поды ClickHouse, Keeper и Kafka разведены по зонам 1/1/1 жёстким
   `topologySpreadConstraints` (`DoNotSchedule`), см. §10 README и
   `scripts/test-zone-failure.sh`. Тем же способом разложены vmstorage (3 →
   1/1/1), vmselect (3 → 1/1/1), vminsert (2 → 1/1/0), vmagent и
   kube-state-metrics (по 2 в разных зонах). Цена жёсткого spread — под
   потерянной зоны ждёт её возврата; у vmstorage PVC ещё и зональный.
-- Kafka живёт в кластере (Strimzi) и занимает SSD-тома в пулах A/D/E.
+- Kafka живёт в кластере (Strimzi) и занимает SSD-тома в пулах A/D/F.
   Хранение ограничено (`log.retention.hours=24`, `log.retention.bytes=512 MiB`
   на партицию): демо-клиенты шлют события круглосуточно, и с дефолтными
   7 днями тома брокеров переполняются; сейчас диск брокера — 100 GiB.

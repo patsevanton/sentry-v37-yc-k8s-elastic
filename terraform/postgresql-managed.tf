@@ -26,7 +26,7 @@ resource "yandex_mdb_postgresql_cluster" "managed" {
     }
   }
 
-  # Один мастер и две реплики в A, D и E: потеря одной зоны оставляет два
+  # Один мастер и две реплики в A, D и F: потеря одной зоны оставляет два
   # хоста, и managed-сервис переводит мастер на уцелевший.
   dynamic "host" {
     for_each = toset(local.managed_pg_zones)
@@ -69,13 +69,13 @@ locals {
   managed_pg_zones = [
     local.subnet_a_zone,
     local.subnet_d_zone,
-    local.subnet_e_zone,
+    local.subnet_f_zone,
   ]
 
   managed_pg_zone_subnet_ids = {
     (local.subnet_a_zone) = local.subnet_a_id
     (local.subnet_d_zone) = local.subnet_d_id
-    (local.subnet_e_zone) = local.subnet_e_id
+    (local.subnet_f_zone) = local.subnet_f_id
   }
 
   # Особый FQDN текущего мастера. host[0].fqdn не годится: после failover

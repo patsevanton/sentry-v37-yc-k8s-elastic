@@ -45,7 +45,7 @@ resource "yandex_mdb_redis_cluster" "managed" {
     disk_size          = 32
   }
 
-  # Один шард, три хоста в A, D и E: мастер и две реплики. Потеря одной зоны
+  # Один шард, три хоста в A, D и F: мастер и две реплики. Потеря одной зоны
   # оставляет два хоста, failover делает managed-сервис.
   dynamic "host" {
     for_each = toset(local.managed_redis_zones)
@@ -64,13 +64,13 @@ locals {
   managed_redis_zones = [
     local.subnet_a_zone,
     local.subnet_d_zone,
-    local.subnet_e_zone,
+    local.subnet_f_zone,
   ]
 
   managed_redis_zone_subnet_ids = {
     (local.subnet_a_zone) = local.subnet_a_id
     (local.subnet_d_zone) = local.subnet_d_id
-    (local.subnet_e_zone) = local.subnet_e_id
+    (local.subnet_f_zone) = local.subnet_f_id
   }
 
   # Особый FQDN текущего мастера. host[0].fqdn после failover может оказаться

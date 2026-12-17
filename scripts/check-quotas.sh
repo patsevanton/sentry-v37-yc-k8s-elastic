@@ -14,9 +14,9 @@
 # Расчёт под текущие значения репозитория:
 #   Managed PostgreSQL s2.small (4 vCPU, 16 GiB, 32 GiB SSD) × 3 хоста;
 #   Valkey hm3-c4-m16 (4 vCPU, 16 GiB, 32 GiB SSD) × 3 хоста;
-#   узлы по 16 vCPU / 64 GiB / 50 GiB boot: до 4 в A и D, 2 в E — квота
-#   compute.instanceCores.count.ru-central1-e = 32 vCPU, запрос на 64 в
-#   обработке (atd7rv89qt836ti0q8r8); после согласования поставить 4 и для E;
+#   узлы по 16 vCPU / 64 GiB / 50 GiB boot: до 4 в A и D, 2 в F — квота
+#   compute.instanceCores.count.ru-central1-f = 32 vCPU, запросы на 36, 48 и
+#   64 vCPU отклонены quota-manager; после увеличения квоты поставить 4 и для F;
 #   тома Kafka/ClickHouse/Keeper — ~160 GiB на зону сверх boot-дисков.
 # Если меняете пресеты или max узлов в terraform/k8s.tf — правьте константы ниже.
 #
@@ -38,7 +38,7 @@ MDB_MEMORY_GIB_NEED=96
 MDB_SSD_GIB_NEED=192
 MDB_CLUSTERS_NEED=2
 
-declare -A ZONE_NODES=([ru-central1-a]=4 [ru-central1-d]=4 [ru-central1-e]=2)
+declare -A ZONE_NODES=([ru-central1-a]=4 [ru-central1-d]=4 [ru-central1-f]=2)
 NODE_VCPU=16
 NODE_MEMORY_GIB=64
 NODE_BOOT_GIB=50
