@@ -6,6 +6,13 @@ set -euo pipefail
 : "${SENTRY_TEAM:?missing SENTRY_TEAM}"
 : "${SENTRY_AUTH_TOKEN:?missing SENTRY_AUTH_TOKEN}"
 
+PYTHON_NAMESPACE="${DEMO_NAMESPACE_PYTHON:-demo-python}"
+NODE_NAMESPACE="${DEMO_NAMESPACE_NODE:-demo-nodejs}"
+command -v envsubst >/dev/null 2>&1 || {
+  echo "ERROR: не найден envsubst (пакет gettext-base)" >&2
+  exit 1
+}
+
 auth=(-H "Authorization: Bearer ${SENTRY_AUTH_TOKEN}" -H "Content-Type: application/json")
 
 ensure_project() {
@@ -55,11 +62,17 @@ ensure_project "sourcemap-upload" "Sourcemap Upload" "javascript"
 NODE_DSN="$(ensure_dsn "demo-node")"
 PYTHON_DSN="$(ensure_dsn "demo-python")"
 
-kubectl apply -f demo/demo-nodejs/namespace.yaml -f demo/demo-python/namespace.yaml
-kubectl -n demo-nodejs create secret generic sentry-dsn-node \
+render_ns() {
+  DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
+  DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
+    envsubst '${DEMO_NAMESPACE_PYTHON} ${DEMO_NAMESPACE_NODE}' <"$1"
+}
+render_ns demo/demo-nodejs/namespace.yaml | kubectl apply -f -
+render_ns demo/demo-python/namespace.yaml | kubectl apply -f -
+kubectl -n "${NODE_NAMESPACE}" create secret generic sentry-dsn-node \
   --from-literal=dsn="${NODE_DSN}" \
   --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n demo-python create secret generic sentry-dsn-python \
+kubectl -n "${PYTHON_NAMESPACE}" create secret generic sentry-dsn-python \
   --from-literal=dsn="${PYTHON_DSN}" \
   --dry-run=client -o yaml | kubectl apply -f -
 

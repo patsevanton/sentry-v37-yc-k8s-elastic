@@ -164,10 +164,12 @@ if [[ -z "$DSNS" && "$PROJECTS" -gt 0 ]]; then
     || die "--projects должен быть целым числом >= 1"
   SENTRY_URL_IN="${SENTRY_URL:-$(terraform -chdir=terraform output -raw sentry_url 2>/dev/null || true)}"
   [[ -n "$SENTRY_URL_IN" ]] || die "--projects требует SENTRY_URL (или terraform -chdir=terraform output sentry_url)"
-  SENTRY_URL="${SENTRY_URL_IN%/}" \
-    bash scripts/bootstrap-perf-projects.sh "$PROJECTS" >/tmp/opencode/perf-dsns.txt \
+  # DSN берём прямо из stdout, без промежуточного файла: раньше он писался
+  # в /tmp/opencode/perf-dsns.txt, а такого каталога на машине может не быть.
+  DSNS="$(SENTRY_URL="${SENTRY_URL_IN%/}" \
+    bash scripts/bootstrap-perf-projects.sh "$PROJECTS" | paste -sd,)" \
     || die "не удалось создать perf-проекты"
-  DSNS="$(paste -sd, /tmp/opencode/perf-dsns.txt)"
+  [[ -n "$DSNS" ]] || die "bootstrap-perf-projects.sh не вернул DSN"
 fi
 
 if [[ -z "$DSNS" && -z "$DSN" ]]; then

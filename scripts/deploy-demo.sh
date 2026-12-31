@@ -30,6 +30,10 @@ SENTRY_ORG="${SENTRY_ORG:-sentry}"
 SENTRY_TEAM="${SENTRY_TEAM:-sentry}"
 PYTHON_NAMESPACE="${DEMO_NAMESPACE_PYTHON:-demo-python}"
 NODE_NAMESPACE="${DEMO_NAMESPACE_NODE:-demo-nodejs}"
+command -v envsubst >/dev/null 2>&1 || {
+  echo "ERROR: не найден envsubst (пакет gettext-base)" >&2
+  exit 1
+}
 
 SENTRY_URL="${SENTRY_URL:-$(terraform -chdir=terraform output -raw sentry_url 2>/dev/null || true)}"
 if [[ -z "${SENTRY_URL}" ]]; then
@@ -122,15 +126,23 @@ SENTRY_URL="${SENTRY_URL}" \
 SENTRY_ORG="${SENTRY_ORG}" \
 SENTRY_TEAM="${SENTRY_TEAM}" \
 SENTRY_AUTH_TOKEN="${SENTRY_AUTH_TOKEN}" \
+DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
+DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
   bash scripts/bootstrap-sentry-projects.sh
 
 # --- 3. Демо-клиенты ---------------------------------------------------------
 echo "==> применяю манифесты демо-клиентов"
-kubectl apply \
-  -f demo/demo-python/deployment-python.yaml \
-  -f demo/demo-python/service.yaml \
-  -f demo/demo-nodejs/deployment-node.yaml \
-  -f demo/demo-nodejs/service.yaml
+# Namespace'ы в манифестах — плейсхолдеры ${DEMO_NAMESPACE_*}; подставляем
+# значения, иначе kubectl применит их в demo-python/demo-nodejs.
+render_demo() {
+  DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
+  DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
+    envsubst '${DEMO_NAMESPACE_PYTHON} ${DEMO_NAMESPACE_NODE}' <"$1"
+}
+render_demo demo/demo-python/deployment-python.yaml | kubectl apply -f -
+render_demo demo/demo-python/service.yaml | kubectl apply -f -
+render_demo demo/demo-nodejs/deployment-node.yaml | kubectl apply -f -
+render_demo demo/demo-nodejs/service.yaml | kubectl apply -f -
 
 kubectl -n "${PYTHON_NAMESPACE}" rollout status deploy/sentry-demo-python --timeout=600s
 kubectl -n "${NODE_NAMESPACE}" rollout status deploy/sentry-demo-node --timeout=600s

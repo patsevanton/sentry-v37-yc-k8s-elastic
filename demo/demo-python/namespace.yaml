@@ -1,4 +1,4 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: demo-python
+  name: ${DEMO_NAMESPACE_PYTHON}

@@ -6,7 +6,7 @@
 
 - Инфраструктура через Terraform (K8S, PostgreSQL, Object Storage, VPC).
 - ClickHouse через [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) в Kubernetes (кластер 1 shard × 3 replicas + ClickHouse Keeper).
-- Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `replication.factor=3`).
+- Kafka через [Strimzi](https://strimzi.io/) в Kubernetes (KRaft: 3 контроллера + 3 брокера, `default.replication.factor=3`).
 - Sentry в Kubernetes через Helm-чарт.
 - S3 filestore (Yandex Object Storage) для артефактов Sentry (debug-символы, source maps).
 - KEDA — автоскейлинг воркеров Sentry по накоплению сообщений в Kafka-очередях.
@@ -29,7 +29,7 @@
 
 Как разложены узлы, managed-базы и тома — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда»; проверка потери зоны — в [§10](#10-отказ-зоны-тест-устойчивости).
 
-**Object Storage.** Два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle на 91 день).
+**Object Storage.** Два бакета: `sentry-filestore-*` для артефактов и `sentry-nodestore-*` для сырых событий (lifecycle-правило на 91 день есть только у nodestore-бакета, см. §3.2.1).
 
 **Расширения PostgreSQL.** При миграциях Sentry создаёт расширение `btree_gist`, но в Managed PostgreSQL расширениями нельзя управлять командами SQL — они подключаются через API кластера. Поэтому у базы `sentry` в [postgresql-managed.tf](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/terraform/postgresql-managed.tf) объявлен блок:
 
@@ -157,11 +157,11 @@ kubectl get crd | grep monitoring.coreos.com
 
 Стек [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) поднимает оператор VictoriaMetrics, **VMCluster** (vmstorage, vmselect, vminsert), **VMAgent**, **Grafana**, **vmalert**, Alertmanager, **node-exporter** и **kube-state-metrics**.
 
-Хранилище метрик — `VMCluster`, а не `VMSingle`: `replicationFactor: 3` и три `vmstorage` по одной реплике на зону. Отказ зоны оставляет две копии каждой точки, чтение и запись продолжаются, Grafana и KEDA не теряют данные. Одиночный `VMSingle` в этой схеме — единая точка отказа: его под живёт в одной зоне, и вместе с ней пропадает вся история метрик. `vmselect` и `vminsert` тоже по три и два пода с `topologySpreadConstraints` по зоне, `vmagent` и `vmalert` — по две реплики (HA, не шардирование), поэтому `dedup.minScrapeInterval: 20s` задан и на `vmstorage`, и на `vmselect`. У всех компонентов spread жёсткий (`DoNotSchedule`, `maxSkew: 1`). У `vmagent` и `kube-state-metrics` PVC нет, под пересоздаётся в живой зоне, и жёсткость не даёт планировщику собрать обе реплики в одной зоне. У `vmstorage` PVC зональный, поэтому под потерянной зоны всё равно ждёт её возврата; `vmselect` и `vminsert` без PVC в потерянной зоне остаются `Pending` до возврата узлов — осознанная плата за гарантию раскладки 1/1/1 вместо «двух реплик в одной зоне». `kube-state-metrics` работает в двух репликах без шардинга, поэтому в его `VMServiceScrape` добавлены `labeldrop` на `instance` (в `metricRelabelConfigs`) и на `pod` (в `relabelConfigs`, на уровне цели: `pod` — имя пода KSM, а у самих метрик `kube_*` лейбл `pod` — описываемый под, его терять нельзя). Ряды двух подов становятся идентичными, и `dedup.minScrapeInterval: 20s` схлопывает их в один, а `sum()`/`count()` по `kube_*` считают объекты один раз. Self-метрики KSM (`kube_state_metrics_*`, `process_*`, `http_request_*`) живут на порту 8081 и не скрейпятся, поэтому счётчики двух процессов не смешиваются. PDB у `vmstorage` и `vmselect` — `minAvailable: 2`, у остальных — `1`.
+Хранилище метрик — `VMCluster`, а не `VMSingle`: `replicationFactor: 3` и три `vmstorage` по одной реплике на зону. Отказ зоны оставляет две копии каждой точки, чтение и запись продолжаются, Grafana и KEDA не теряют данные. Одиночный `VMSingle` в этой схеме — единая точка отказа: его под живёт в одной зоне, и вместе с ней пропадает вся история метрик. `vmselect` и `vminsert` тоже по три и два пода с `topologySpreadConstraints` по зоне, `vmagent` и `vmalert` — по две реплики (HA, не шардирование), поэтому `dedup.minScrapeInterval: 20s` задан и на `vmstorage`, и на `vmselect`. Жёсткий spread (`DoNotSchedule`, `maxSkew: 1`) задан у `vmstorage`, `vmselect`, `vminsert`, `vmagent` и `kube-state-metrics`; у `vmalert`, `alertmanager`, `Grafana`, `node-exporter` и оператора его нет. У `vmagent` и `kube-state-metrics` PVC нет, под пересоздаётся в живой зоне, и жёсткость не даёт планировщику собрать обе реплики в одной зоне. У `vmstorage` (10 GiB) и `vmselect` (1 GiB) PVC зональный, поэтому их поды потерянной зоны ждут возврата узлов; у `vminsert` PVC нет, но жёсткий spread всё равно держит его под в `Pending` до возврата зоны — осознанная плата за гарантию раскладки 1/1/1 вместо «двух реплик в одной зоне». `kube-state-metrics` работает в двух репликах без шардинга, поэтому в его `VMServiceScrape` добавлены `labeldrop` на `instance` (в `metricRelabelConfigs`) и на `pod` (в `relabelConfigs`, на уровне цели: `pod` — имя пода KSM, а у самих метрик `kube_*` лейбл `pod` — описываемый под, его терять нельзя). Ряды двух подов становятся идентичными, и `dedup.minScrapeInterval: 20s` схлопывает их в один, а `sum()`/`count()` по `kube_*` считают объекты один раз. Self-метрики KSM (`kube_state_metrics_*`, `process_*`, `http_request_*`) живут на порту 8081 и не скрейпятся, поэтому счётчики двух процессов не смешиваются. PDB есть у `vmstorage` и `vmselect` — `minAvailable: 2`, у `vminsert`, `vmagent`, `vmalert`, `alertmanager` и `kube-state-metrics` — `minAvailable: 1`; у `Grafana` и `node-exporter` PDB нет.
 
 Все компоненты стека запускаются с `priorityClassName: vmks-critical` ([k8s/priority-class.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/priority-class.yaml)): мониторинг не должен вытесняться нагрузкой Sentry под memory pressure. Манифест применяется до helm-релиза.
 
-Control-plane компоненты Yandex Managed K8s (`kube-controller-manager`, `kube-scheduler`, `kube-etcd`) живут вне кластера и недоступны для скрейпинга, поэтому в `vmks-values.yaml.tftpl` они отключены (`enabled: false`): чарт не создаёт для них scrape-job'ы и гасит группы defaultRules, завязанные на эти метрики (`kubernetes-system-*`, `kube-scheduler.rules`, `etcd`). Иначе `vmagent` держит пустой scrape-pool (`ScrapePoolHasNoTargets`), а `vmalert` — `RecordingRulesNoData`. У `vmalert` выставлен `evaluationInterval: 1m` вместо дефолтных `20s`, у `vmstorage` и `vmselect` поднят `search.maxConcurrentRequests` (с дефолтных `2` до `32`) и добавлены `search.maxQueueDuration`, `search.maxUniqueTimeseries` и `search.maxWorkersPerQuery`: без них массовая оценка правил и широкие панели Grafana получают 429 «couldn't start executing in 10s». Значения ниже, чем на стенде [performance-test-alerts-victoriametrics](https://github.com/patsevanton/performance-test-alerts-victoriametrics), потому что там 15 000 правил и 8Gi памяти, а здесь — дефолтные правила чарта, 2Gi у `vmstorage` и 1Gi у `vmselect`.
+Control-plane компоненты Yandex Managed K8s (`kube-controller-manager`, `kube-scheduler`, `kube-etcd`) живут вне кластера и недоступны для скрейпинга, поэтому в `vmks-values.yaml.tftpl` они отключены (`enabled: false`): чарт не создаёт для них scrape-job'ы и гасит группы defaultRules, завязанные на эти метрики (`kubernetes-system-*`, `kube-scheduler.rules`, `etcd`). Иначе `vmagent` держит пустой scrape-pool (`ScrapePoolHasNoTargets`), а `vmalert` — `RecordingRulesNoData`. У `vmalert` выставлен `evaluationInterval: 1m` вместо дефолтных `20s`, у `vmstorage` и `vmselect` поднят `search.maxConcurrentRequests` (с дефолтных `2` до `32`) и добавлены `search.maxQueueDuration` и `search.maxUniqueTimeseries`, а у `vmselect` ещё и `search.maxWorkersPerQuery`: без них массовая оценка правил и широкие панели Grafana получают 429 «couldn't start executing in 10s». Значения ниже, чем на стенде [performance-test-alerts-victoriametrics](https://github.com/patsevanton/performance-test-alerts-victoriametrics), потому что там 15 000 правил и 8Gi памяти, а здесь — дефолтные правила чарта, 2Gi у `vmstorage` и 1Gi у `vmselect`.
 
 Публичный вход в метрики — `vmselect` (`vmselect.<IP>.sslip.io`). Prometheus API в кластерном режиме живёт под префиксом `/select/<tenant>/prometheus`, поэтому запросы идут на `http://vmselect.<IP>.sslip.io/select/0/prometheus/api/v1/query`.
 
@@ -311,7 +311,7 @@ Kafka живёт в том же кластере через [Strimzi](https://st
 
 | Файл | Что создаёт |
 |------|-------------|
-| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 100 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `replication.factor=3`, `min.insync.replicas=2`, ограниченное хранение (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию), Kafka Exporter |
+| `kafka.yaml` | `KafkaNodePool` controller (3 реплики, 10 GiB) и broker (3 реплики, 100 GiB), `Kafka` в режиме KRaft: listener `sasl:9092` (SASL_PLAINTEXT + SCRAM-SHA-512), `default.replication.factor=3` (а также `offsets.topic.replication.factor=3` и `transaction.state.log.replication.factor=3`), `min.insync.replicas=2`, ограниченное хранение (`log.retention.hours=24`, `log.retention.bytes=512 MiB` на партицию), Kafka Exporter |
 | `kafka-user.yaml` | `KafkaUser` `sentry` (SCRAM-SHA-512, ACL на все топики/группы) |
 | `kafka-pdb.yaml` | PodDisruptionBudget `minAvailable: 2` для брокеров и контроллеров |
 | `kafka-metrics-configmap.yaml` | Конфиг JMX Prometheus Exporter для брокеров |
@@ -349,7 +349,7 @@ kubectl -n kafka get pods
 
 В колонке `READY` должно быть `True`, `METADATA STATE` — `KRaft`. Тома Kafka создаются в `yc-network-ssd`.
 
-> **Реплики по зонам.** В `Kafka` задан `rack.topologyKey: topology.kubernetes.io/zone`, то есть `broker.rack`. Без него Kafka раскладывает реплики партиций случайно и может положить все три копии в одну зону: `replication.factor=3` при этом не защищает от отказа зоны. Раскладку и RF проверяет `scripts/audit-kafka-topics.sh` (RF=3, ISR>=2, under-replicated=0), запускать после установки и после изменения топиков.
+> **Реплики по зонам.** В `Kafka` задан `rack.topologyKey: topology.kubernetes.io/zone`, то есть `broker.rack`. Без него Kafka раскладывает реплики партиций случайно и может положить все три копии в одну зону: `default.replication.factor=3` при этом не защищает от отказа зоны. Раскладку и RF проверяет `scripts/audit-kafka-topics.sh` (RF=3, ISR>=2, under-replicated=0), запускать после установки и после изменения топиков.
 
 > **Число партиций.** Дефолт задан явно (`num.partitions: 6`), чтобы новые топики не получали одну партицию. Партиции — это только потолок параллелизма консьюмеров, поэтому топики делятся на три группы: `ingest-events` — 48, `events` и `snuba-commit-log` — 24, `transactions` и `snuba-transactions-commit-log` — 12 (там упирается масштабирование, см. §12); топики с одним консьюмером (`outcomes`, `outcomes-billing`, `cdc`, `snuba-queries`, `scheduled-subscriptions-*`, `*-subscription-results`, `group-attributes`, `ingest-attachments`) — 1–2; остальное — дефолт 6. Всё это в `topicOverrides` в `terraform/templatefile.tf`.
 >
@@ -387,6 +387,8 @@ kubectl -n sentry create secret generic kafka-credentials \
 Bootstrap-адрес, который Sentry получает из `values_sentry.yaml`: `kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092`.
 
 ### 4.1. PostgreSQL credentials (Secret для Managed PostgreSQL)
+
+Пароль Managed PostgreSQL генерирует Terraform (`terraform/postgresql-managed.tf`), а файл Secret `k8s/managed-pg-credentials.yaml` — из шаблона `k8s/managed-pg-credentials.yaml.tpl` (`terraform/templatefile.tf`). Готовый файл в репозиторий не входит: он создаётся при `terraform -chdir=terraform apply` и перечислен в `.gitignore`. После применения Terraform:
 
 ```bash
 kubectl create namespace sentry
@@ -447,7 +449,7 @@ kubectl apply -f k8s/keda-ingest-consumer-events.yaml
 - **minReplicaCount:** 1, **maxReplicaCount:** 24 (48 партиций ÷ 2 процесса на под)
 - **Триггер Kafka:** `kafka_consumergroup_lag{consumergroup="ingest-consumer", topic="ingest-events"}` — метрику отдаёт Kafka Exporter Strimzi, читается из vmselect (§6.1). Порог `5000`, activation-порог `500`
 - **Второй триггер:** CPU, 80% utilization
-- **pollingInterval:** 30 сек, **cooldownPeriod:** 300 сек
+- **pollingInterval / cooldownPeriod:** не заданы намеренно: KEDA 2.21 применяет их только при `minReplicaCount: 0`, а с `minReplicaCount: 1` они инертны и дают предупреждение при `kubectl apply`. В манифесте задано поведение HPA: `scaleUp.stabilizationWindowSeconds: 0` и `scaleDown.stabilizationWindowSeconds: 300`
 
 Snuba-консьюмеры (`snuba-consumers` и `transactions_group`) скейлятся по лагу отдельным манифестом — после scrub-задач они следующие в конвейере и упираются в ClickHouse:
 
@@ -536,7 +538,7 @@ curl -s "http://vmselect.${LB_IP}.sslip.io/select/0/prometheus/api/v1/query?quer
 > запросу в API Sentry на каждый проект, окружение и окно issue (1h, 24h, 14d),
 > плюс отдельный запрос `current-release` на **каждый** открытый issue. На
 > стенде после нагрузочного теста (`perf-1`…`perf-N`, по 100 открытых issue на
-> проект) сбор занимает минуты: экспортёр упирается в `scrapeTimeout` (120s) и
+> проект) сбор занимает минуты: экспортёр упирается в `scrapeTimeout` (600s) и
 > Grafana показывает `No data`, а при исчерпании памяти экспортёр
 > перезапускается с `OOMKilled`.
 >
@@ -729,7 +731,7 @@ curl -s -u "admin:${GPASS}" -H 'Content-Type: application/json' \
   -X POST http://localhost:3000/api/datasources -d @/tmp/sentry-ds.json
 ```
 
-Импорт дашборда из файла — `POST /api/dashboards/import` с `inputs: [{"name":"DS_SENTRY","type":"datasource","pluginId":"grafana-sentry-datasource","value":"sentry"}]` либо через UI.
+Импорт дашборда из файла — через UI (`Dashboards` -> `New` -> `Import`) либо `POST /api/dashboards/import`. Блока `__inputs` в JSON нет: `${DS_SENTRY}` — templating-переменная типа `datasource` с плагином `grafana-sentry-datasource`; после импорта выберите в ней datasource `sentry` (плагин должен быть установлен).
 
 ### 7. Доступ к Sentry
 
@@ -774,7 +776,7 @@ kubectl -n traefik get svc traefik
 
 #### DSN
 
-DSN создаётся автоматически: `scripts/deploy-demo.sh` заводит проекты `demo-python` и `demo-node` в Sentry, выпускает для них ключи и кладёт DSN в Secret'ы `sentry-dsn-python` (namespace `demo-python`) и `sentry-dsn-node` (namespace `demo-nodejs`). Образы демо-клиентов уже собраны в ghcr.io (`.github/workflows/docker.yml`), публичных registry-креденшелов не требуется.
+DSN создаётся автоматически: `scripts/deploy-demo.sh` заводит проекты `demo-python` и `demo-node` в Sentry, выпускает для них ключи и кладёт DSN в Secret'ы `sentry-dsn-python` (namespace `demo-python`) и `sentry-dsn-node` (namespace `demo-nodejs`). Образы демо-клиентов уже собраны в `ghcr.io/patsevanton/sentry-v37-yc-k8s-elastic` workflow `.github/workflows/docker.yml` с тегами `demo-python-<semver>`, `demo-node-<semver>` и `-latest`; в манифестах указан `demo-python-1.68.0` / `demo-node-1.68.0`, публичных registry-креденшелов не требуется.
 
 Если нужно указать свои проекты вручную: **Settings → Client Keys**, DSN должен указывать на **доступный из кластера** хост Sentry.
 
@@ -788,19 +790,22 @@ DSN создаётся автоматически: `scripts/deploy-demo.sh` за
 
 Скрипт берёт `SENTRY_URL` из `terraform -chdir=terraform output -raw sentry_url`, находит или создаёт API-токен Sentry (Secret `sentry/sentry-demo-token`), создаёт проекты и DSN, применяет Deployment и Service демо-клиентов, ждёт rollout и проверяет, что issues появились.
 
-Переменные: `SENTRY_URL`, `SENTRY_ORG` (по умолчанию `sentry`), `SENTRY_TEAM` (`sentry`), `DEMO_NAMESPACE_PYTHON`, `DEMO_NAMESPACE_NODE`.
+Переменные: `SENTRY_URL`, `SENTRY_ORG` (по умолчанию `sentry`), `SENTRY_TEAM` (`sentry`), `DEMO_NAMESPACE_PYTHON` (по умолчанию `demo-python`), `DEMO_NAMESPACE_NODE` (`demo-nodejs`). Namespace'ы в манифестах демо записаны как плейсхолдеры `${DEMO_NAMESPACE_PYTHON}` / `${DEMO_NAMESPACE_NODE}`; и `deploy-demo.sh`, и `bootstrap-sentry-projects.sh` подставляют их через `envsubst`, поэтому переопределение действительно переносит и Secret'ы, и Deployment/Service.
 
 Ручной вариант (если нужно только обновить DSN):
 
 ```bash
 SENTRY_HOST="sentry.$(terraform -chdir=terraform output -raw ingress_public_ip).sslip.io"
-kubectl apply -f demo/demo-nodejs/namespace.yaml -f demo/demo-python/namespace.yaml
-kubectl create secret generic sentry-dsn-node -n demo-nodejs \
+export DEMO_NAMESPACE_PYTHON=demo-python DEMO_NAMESPACE_NODE=demo-nodejs
+for f in demo/demo-nodejs/namespace.yaml demo/demo-python/namespace.yaml \
+  demo/demo-nodejs/deployment-node.yaml demo/demo-nodejs/service.yaml \
+  demo/demo-python/deployment-python.yaml demo/demo-python/service.yaml; do
+  envsubst '${DEMO_NAMESPACE_PYTHON} ${DEMO_NAMESPACE_NODE}' <"$f" | kubectl apply -f -
+done
+kubectl create secret generic sentry-dsn-node -n "${DEMO_NAMESPACE_NODE}" \
   --from-literal=dsn="http://YOUR_SENTRY_DSN_NODE@${SENTRY_HOST}/PROJECT_ID"
-kubectl create secret generic sentry-dsn-python -n demo-python \
+kubectl create secret generic sentry-dsn-python -n "${DEMO_NAMESPACE_PYTHON}" \
   --from-literal=dsn="http://YOUR_SENTRY_DSN_PYTHON@${SENTRY_HOST}/PROJECT_ID"
-kubectl apply -f demo/demo-nodejs/deployment-node.yaml -f demo/demo-nodejs/service.yaml
-kubectl apply -f demo/demo-python/deployment-python.yaml -f demo/demo-python/service.yaml
 ```
 
 Переменная `DEMO_AUTO_EXCEPTION_INTERVAL_SEC` в манифестах demo (и при локальном запуске) задаёт интервал автоматической отправки исключений в Sentry; `0` отключает. По умолчанию 5 реплик × 1 событие в секунду на клиент — это готовый поток событий для проверки KEDA и ingest. Откройте проект в Sentry и убедитесь, что появились issues и (при включённом performance) транзакции.
@@ -842,7 +847,7 @@ kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333 &
 
 - [k8s/chaos/kill-sentry-web.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-web.yaml) — убийство пода `sentry-web` каждые 5 минут (`Schedule` + `PodChaos`)
 - [k8s/chaos/delay-clickhouse.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/delay-clickhouse.yaml) — задержка сети 200ms из namespace `sentry` в ClickHouse на 5 минут (`NetworkChaos`)
-- [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
+- [k8s/chaos/kill-kafka-broker.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/kill-kafka-broker.yaml) — убийство одного брокера Strimzi каждые 10 минут (`Schedule` + `PodChaos`); кластер держит `default.replication.factor=3`, `min.insync.replicas=2` и PDB `minAvailable: 2`, потери данных нет
 - [k8s/chaos/kill-redis-master.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/kill-redis-master.yaml) — убийство master Redis каждые 10 минут (`Schedule` + `PodChaos`); сценарий для in-cluster Redis (`redis_enabled = true`); реплика не спасает: она пингует master по DNS и перезапускается вместе с ним, а Sentry подключён только к сервису master (`appendfsync everysec` теряет до секунды AOF, но relay ~70 секунд не мог писать события — SDK их ретраил)
 - [k8s/chaos/kill-sentry-relay.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/kill-sentry-relay.yaml) — убийство одного пода `sentry-relay` каждые 5 минут (`Schedule` + `PodChaos`); relay — точка приёма событий от SDK
 - [k8s/chaos/partition-sentry-postgres.yaml](https://github.com/patsevanton/sentry-v37-yc-k8s-elastic/blob/main/k8s/chaos/partition-sentry-postgres.yaml) — разрыв сети из namespace `sentry` к хостам Managed PostgreSQL на 5 минут (`NetworkChaos` + `externalTargets`); хосты уникальны для стенда, их надо заменить
@@ -1025,7 +1030,7 @@ Sentry с темпом `--load-rps` (по умолчанию 1 событие/с
 - Жёсткая раскладка применяется только при планировании и не двигает существующие поды. Если ClickHouse, Keeper или Kafka уже стоят не 1/1/1, их PVC привязаны к своим зонам, и после применения манифестов под, которому не хватило зоны, останется `Pending`. На чистой установке раскладка сразу даёт 1/1/1; на работающем стенде поды с зональными PVC нужно пересоздавать осознанно: реплика ClickHouse догоняет данные сама, а Keeper — только пока жив кворум двух других подов.
 - Это тест потери зоны, а не планового обслуживания. Для `drain` действуют PDB: у Kafka `minAvailable: 2`, а у ClickHouse и Keeper оператор Altinity создаёт по одному PDB на кластер с `maxUnavailable: 1` (`chi-sentry-clickhouse-sentry-cluster` и `chk-clickhouse-keeper-keeper-cluster`; `pdbManaged` по умолчанию включён). То есть одновременно вытесняется не больше одного пода из трёх, а отказ зоны PDB не ограничивает: остановка ВМ узла — недобровольное прерывание.
 - Режим `drop` снять досрочно нельзя: пока правила `DROP` стоят, kubelet недоступен и `kubectl exec` до узла не доходит. Изоляция снимается только по таймеру `--drop-timeout`. Если контейнер DaemonSet будет убит раньше, правила останутся до перезагрузки ВМ — поэтому режим допустим только на одноразовом стенде.
-- Прогоны 12.12.2026 на одноразовом стенде (зоны A/D/E, Sentry 37.1.1, Traefik 43.2.0, Kafka 4.3.2). Отсчёт — от включения отказа:
+- **Прошлый прогон 12.12.2026** на одноразовом стенде (тогда были зоны A/D/E, Traefik 43.2.0, Kafka 4.3.2; сейчас зоны A/D/F, Traefik 43.3.0, Kafka 4.4.0). Отсчёт — от включения отказа:
 
   | Прогон | `NotReady` | Возврат узла | Поды зоны `Running` | Данные стабильны | Полное восстановление |
   |---|---|---|---|---|---|
@@ -1171,7 +1176,8 @@ threads по их DSN; `--dsns a,b,c` передаёт готовый списо
   диспетчером `sentry-taskbroker-ingest` (2 CPU, SQLite, один писатель): при
   разборе потолка первым делом смотрите его троттлинг.
 - Партиции — жёсткий потолок параллелизма, а не только числа подов. Один
-  под с `--processes 2` — это одно членство в группе: партиции, попавшие
+  под с двумя процессами (`sentry.ingestConsumerEvents.concurrency: 2`, чарт
+  передаёт их консьюмеру как `--processes`) — это одно членство в группе: партиции, попавшие
   членству, делятся между двумя процессами пода. Поэтому подов нужно вдвое
   меньше числа партиций: `maxReplicaCount` в `k8s/keda-ingest-consumer-events.yaml`
   держите равным `numPartitions / concurrency` (сейчас 48 / 2 = 24). При 48
@@ -1207,9 +1213,10 @@ threads по их DSN; `--dsns a,b,c` передаёт готовый списо
   ушли в `CrashLoopBackOff` с `No space left on device` в
   `FileQuorumStateStore`, а продюсеры — в `Timed out ProduceRequest`. В
   `k8s/strimzi/kafka.yaml` под это заложено 100 GiB на брокера.
-- `--processes` задаётся значением `sentry.ingestConsumerEvents.concurrency`
-  в `values_sentry.yaml.tpl`; одновременно поднимайте лимит CPU пода —
-  на 500m консьюмер не успевает и падает по liveness.
+- Число процессов в поде задаётся значением
+  `sentry.ingestConsumerEvents.concurrency` в `values_sentry.yaml.tpl` (чарт
+  передаёт его консьюмеру как `--processes`); одновременно поднимайте лимит
+  CPU пода — на 500m консьюмер не успевает и падает по liveness.
 - Кэш и буфер событий живут в Yandex Managed Valkey (`terraform/redis-managed.tf`).
   Буфер растёт, пока relay не отдаёт события в Kafka быстрее, чем их приносит
   SDK. `maxmemory-policy: allkeys-lru` и персистентность `OFF` заданы на
@@ -1482,7 +1489,8 @@ TF_VAR_relay_kafka_compression=zstd terraform -chdir=terraform apply
 
 #### 11.6. Прогон 1800 на собранном с нуля стенде
 
-Стенд пересобран с нуля (`terraform -chdir=terraform destroy` + `apply`) на `main`: Kubernetes
+**Прошлый прогон** (тогда Sentry 37.0.0 и Strimzi 1.3.1; сейчас Sentry 37.1.1
+и Strimzi 1.4.0). Стенд пересобран с нуля (`terraform -chdir=terraform destroy` + `apply`) на `main`: Kubernetes
 1.35, узлы в A/D/E по 16 vCPU / 64 GiB / 50 GiB SSD, Sentry 37.0.0, Kafka
 Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагрузки выше
 профиля 1200: **1800 событий/с, 1800 с, 20 шардов по 16 threads, ramp 300 с,
@@ -1558,8 +1566,8 @@ Strimzi 1.3.1, ClickHouse 1 shard × 3 реплики. Профиль нагру
 текущих четырёх узлов, тогда как отказавшая зона несёт до своей квоты.
 Полный переезд трёх зон в две текущие квоты не помещается; для этого нужен
 запас в F — квота должна быть выше 32 vCPU. Запросы на 36, 48 и 64 vCPU
-отклонены quota-manager 17.12.2026, поэтому `max` в `k8s-node-group-f`
-остаётся 2. «Переключаться» при потере региона сейчас некуда — это
+отклонены quota-manager 17.12.2026, повторный запрос на 64 vCPU — 31.12.2026,
+поэтому `max` в `k8s-node-group-f` остаётся 2. «Переключаться» при потере региона сейчас некуда — это
 зафиксировано, чтобы не выяснялось в момент аварии.
 
 **Квота на managed-базы упирается раньше зональных.** На свежем облаке
@@ -1573,6 +1581,36 @@ managed-базы, и зональные лимиты — и, если их не 
 ./scripts/check-quotas.sh
 ```
 
-На 17.12.2026 в quota-manager квота зоны F — 32 vCPU; запросы на 36, 48 и
-64 vCPU отклонены. Поэтому в `terraform/k8s.tf` у F `min = max = 2`, а
-`scripts/check-quotas.sh` считает F по двум узлам.
+На 31.12.2026 в quota-manager квота зоны F — 32 vCPU; запросы на 36, 48 и
+64 vCPU (последний — 31.12.2026) отклонены. Поэтому в `terraform/k8s.tf` у F
+`min = max = 2`, а `scripts/check-quotas.sh` считает F по двум узлам.
+
+## 13. Проверка манифестов и служебные скрипты
+
+Проверка манифестов не требует кластера (`kubeconform` + `yamllint`):
+
+```bash
+./scripts/validate-manifests.sh
+```
+
+Скрипт рендерит все манифесты `k8s/` и `demo/` через `envsubst` и проверяет
+их по схемам Kubernetes 1.35 и CRD-каталогу. Та же проверка запускается в CI
+([`.github/workflows/checks.yml`](.github/workflows/checks.yml)) на
+`pull_request` и `push`; подробности — в [docs/manifest-checks.md](docs/manifest-checks.md).
+
+Остальные скрипты в `scripts/`:
+
+| Скрипт | Назначение |
+|---|---|
+| `check-quotas.sh` | Preflight квот облака (managed-базы и зональные vCPU/RAM/SSD) до `terraform apply` |
+| `validate-manifests.sh` | Проверка манифестов `k8s/` и `demo/` без кластера |
+| `audit-kafka-topics.sh` | Аудит топиков Kafka: RF ≥ 3, ISR ≥ 2, нет under-replicated партиций |
+| `deploy-demo.sh` | Установка демо-клиентов: проекты/DSN в Sentry, Secret'ы, Deployment/Service |
+| `bootstrap-sentry-projects.sh` | Создание проектов `demo-python`/`demo-node` (+ `native`, `sourcemap-upload`) и Secret'ов с DSN; вызывается из `deploy-demo.sh` |
+| `bootstrap-perf-projects.sh` | Создание проектов `perf-N` и печать их DSN построчно; вызывается из `test-nodestore-perf.sh --projects` |
+| `test-zone-failure.sh` | Тест отказа зоны (`stop`, `drop`, `nlb-disable`), отчёты в `artifacts/zone-failure-*` |
+| `test-nodestore-perf.sh` | Нагрузочный тест S3 nodestore, отчёты в `artifacts/nodestore-perf-*` |
+| `sentry-load-probe.py` | Генератор нагрузки для `test-zone-failure.sh`: шлёт события в Sentry и пишет CSV |
+| `load-summary.py` | Сводка CSV от `sentry-load-probe.py` по фазам теста отказа зоны |
+| `get-yc-iam-token.py` | Получение IAM-токена Yandex Cloud из ключа сервисного аккаунта (JWT → OAuth) |
+| `update_kafka_dashboard.py` | Дописывает панели Kafka в JSON дашборда `yc-managed-kafka-overview.json`; путь передаётся аргументом или `KAFKA_DASHBOARD_JSON`, результат по умолчанию перезаписывает исходный файл (`-o` — другой путь). Сам дашборд в репозитории не хранится |

@@ -4,20 +4,22 @@
 # apiVersion, kind или полях манифеста до `kubectl apply`.
 #
 # Что делает:
-#   1. рендерит манифесты через envsubst: в k8s/nodestore-perf/*-job.yaml
-#      стоят ${ИМЯ}, их подставляет scripts/test-nodestore-perf.sh, для
-#      проверки подставляются образцовые значения из блока ниже;
+#   1. рендерит все манифесты k8s/ и demo/ через envsubst: в шаблонах
+#      k8s/nodestore-perf/*-job.yaml и demo/ стоят ${ИМЯ}, их подставляют
+#      scripts/test-nodestore-perf.sh и scripts/deploy-demo.sh, для проверки
+#      подставляются образцовые значения из блока ниже;
 #   2. гоняет kubeconform со схемами Kubernetes 1.35 (версия стенда, см.
-#      k8s.tf) и CRD из datreeio/CRDs-catalog: Strimzi Kafka/KafkaUser,
-#      Altinity ClickHouseInstallation/ClickHouseKeeperInstallation, KEDA
-#      ScaledObject, VM-operator VMServiceScrape;
+#      k8s.tf) и CRD из datreeio/CRDs-catalog: Strimzi
+#      Kafka/KafkaNodePool/KafkaUser, Altinity
+#      ClickHouseInstallation/ClickHouseKeeperInstallation, KEDA
+#      ScaledObject, VM-operator VMServiceScrape/VMPodScrape;
 #   3. гоняет yamllint по исходным файлам с правилами из .yamllint.
 #
 # Ресурсы, для которых в CRDs-catalog нет схемы, по умолчанию считаются
 # ошибкой (`-ignore-missing-schemas` не используем): иначе опечатка в kind или
 # apiVersion молча уходит в `Skipped`, а вместе с ней и весь смысл проверки.
 # Известный пробел — Chaos Mesh: его CRD в CRDs-catalog не публикуются, поэтому
-# три используемых вида прописаны в -skip ниже. Если добавляете новый CR Chaos
+# три используемых вида (и CustomResourceDefinition) прописаны в -skip ниже. Если добавляете новый CR Chaos
 # Mesh, добавьте его в этот список (или принесите JSON-схему) — иначе проверка
 # упадёт с `could not find schema`.
 #
@@ -68,6 +70,8 @@ template_samples=(
   RAMP=60
   TRANSACTION_RATIO=0.1
   STAT_BUCKET=false
+  DEMO_NAMESPACE_PYTHON=demo-python
+  DEMO_NAMESPACE_NODE=demo-nodejs
 )
 template_vars=""
 for sample in "${template_samples[@]}"; do

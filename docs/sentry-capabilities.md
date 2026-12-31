@@ -2,6 +2,8 @@
 
 > Этот документ — сводная таблица ключевых возможностей Sentry SDK и платформы с указанием, что уже демонстрируется в демо-приложениях (`demo/`), а что — нет. Стенд развёрнут чартом `sentry/sentry` 37.1.1.
 > Ориентирован на Python и Node.js backend SDK. Frontend-фичи (Session Replay, Web Vitals) отмечены отдельно.
+>
+> **Версии SDK в демо:** `sentry-sdk[fastapi]==2.19.2` (`demo/demo-python/requirements.txt`) и `@sentry/node ^8.42.0` (`demo/demo-nodejs/package.json`). Возможности Logs (SDK v2.35+) и Metrics (SDK 2.44+) в этих версиях ещё не поддерживаются — перед их внедрением нужно обновить SDK в обоих демо-приложениях.
 
 ---
 
@@ -10,7 +12,7 @@
 | Возможность | Python | Node | Реализовано | Комментарий |
 |-------------|--------|------|-------------|-------------|
 | Необработанные исключения (unhandled) | ✅ | ✅ | ✅ | `/demo/exception` — бросаем RuntimeError/Error, интеграция перехватывает |
-| Ручной захват ошибок (`capture_exception`) | ✅ | ✅ | ✅ | `/demo/capture-exception` — та же ошибка, но показывает, что можно явно вызвать SDK |
+| Ручной захват ошибок (`capture_exception`) | ✅ | ✅ | ❌ | В демо есть только `capture_message`; `/demo/capture-exception` бросает обычное необработанное исключение, как `/demo/exception` |
 | Последнее событие (`last_event_id`) | ✅ | ✅ | ❌ | Используется для связывания ошибки с User Feedback (см. раздел 8) |
 | Группировка ошибок (Fingerprinting) | ✅ | ✅ | ❌ | `set_fingerprint()` позволяет объединять разные события в один Issue или наоборот |
 | Фильтрация событий (`before_send`) | ✅ | ✅ | ❌ | Callback перед отправкой — удаление PII, санация данных, отбрасывание спама |
@@ -214,27 +216,27 @@
 
 | Категория | Реализовано | Всего | Процент |
 |-----------|-------------|-------|---------|
-| Error Monitoring | 2 | 7 | ~29% |
-| Performance / Tracing | 3 | 10 | ~30% |
-| Logs | 0 | 5 | 0% |
-| Profiling | 0 | 4 | 0% |
-| Metrics | 0 | 4 | 0% |
-| Crons | 0 | 4 | 0% |
-| Enriching Events | 4 | 8 | 50% |
+| Error Monitoring | 1 | 7 | ~14% |
+| Performance / Tracing | 3 | 11 | ~27% |
+| Logs | 0 | 6 | 0% |
+| Profiling | 0 | 5 | 0% |
+| Metrics | 0 | 5 | 0% |
+| Crons | 0 | 5 | 0% |
+| Enriching Events | 4 | 9 | ~44% |
 | User Feedback | 0 | 3 | 0% |
 | AI Agent Monitoring | 0 | 8 | 0% |
-| Feature Flags | 0 | 5 | 0% |
-| Интеграции | 2 | 14 | ~14% |
+| Feature Flags | 0 | 6 | 0% |
+| Интеграции | 2 | 13 | ~15% |
 | Security & Data | 1 | 7 | ~14% |
-| Product / Platform | 2 | 9 | ~22% |
+| Product / Platform | 0 | 9 | 0% |
 
 ---
 
 ## Рекомендуемый порядок внедрения
 
-1. **Logs + Metrics** — новые возможности SDK, максимальная ценность при минимальных усилиях.
+1. **Logs + Metrics** — новые возможности SDK, максимальная ценность при минимальных усилиях. Сначала обновите SDK в демо: текущие `sentry-sdk[fastapi]==2.19.2` и `@sentry/node ^8.42.0` не поддерживают Logs (v2.35+) и Metrics (2.44+).
 2. **Profiling** — включается одной опцией в `init()`; flamegraph сразу показывает hot paths.
-3. **Distributed Tracing + HTTP Client спаны** — добавить исходящий HTTP-вызов в демо.
+3. **Distributed Tracing** — исходящий HTTP-вызов в демо уже есть (автоотправка исключений в `demo/demo-python/app.py` и `demo/demo-nodejs/src/index.mjs`): проверьте HTTP Client спаны в Performance UI и при необходимости добавьте проброс `sentry-trace`/`baggage` между сервисами.
 4. **Crons** — если в приложениях есть фоновые задачи (Kubernetes CronJob).
 5. **Attachments + Event Processors** — для production-ready качества событий.
 6. **AI Agent Monitoring** — если используете LLM (OpenAI, Anthropic, LangChain).
