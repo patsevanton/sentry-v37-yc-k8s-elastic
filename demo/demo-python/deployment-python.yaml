@@ -1,11 +1,11 @@
 # Образ: соберите и поменяйте image при необходимости, например:
-#   docker build -t ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.51.2 -f demo/demo-python/Dockerfile demo/demo-python
-#   docker push ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.51.2
+#   docker build -t ghcr.io/patsevanton/sentry-v37-yc-k8s-elastic:demo-python-1.68.0 -f demo/demo-python/Dockerfile demo/demo-python
+#   docker push ghcr.io/patsevanton/sentry-v37-yc-k8s-elastic:demo-python-1.68.0
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sentry-demo-python
-  namespace: demo-python
+  namespace: ${DEMO_NAMESPACE_PYTHON}
   labels:
     app: sentry-demo-python
 spec:
@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/patsevanton/sentry-v29-yc-k8s-elastic:demo-python-1.51.2
+          image: ghcr.io/patsevanton/sentry-v37-yc-k8s-elastic:demo-python-1.68.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

@@ -129,6 +129,11 @@ need curl
 if [[ "${METHOD}" != "stop" && "${METHOD}" != "drop" && "${METHOD}" != "nlb-disable" ]]; then
   die "неизвестный --method ${METHOD}: допустимы stop, drop и nlb-disable"
 fi
+if [[ "${METHOD}" == "drop" ]]; then
+  need envsubst
+  [[ "${DROP_TIMEOUT}" =~ ^[1-9][0-9]*$ ]] ||
+    die "--drop-timeout должен быть целым числом больше 0, получено '${DROP_TIMEOUT}'"
+fi
 # yc нужен для stop (остановка ВМ) и nlb-disable (выключение зоны на NLB).
 if [[ "${METHOD}" == "stop" || "${METHOD}" == "nlb-disable" ]]; then
   need yc
@@ -933,7 +938,11 @@ apply_zone_drop() {
   kubectl get namespace "${ZONE_ISOLATE_NS}" >/dev/null 2>&1 ||
     kubectl create namespace "${ZONE_ISOLATE_NS}" >/dev/null ||
     die "не удалось создать namespace ${ZONE_ISOLATE_NS}"
-  kubectl apply -f k8s/chaos/zone-isolate-daemonset.yaml >/dev/null ||
+  # DROP_TIMEOUT в манифесте — плейсхолдер ${DROP_TIMEOUT}: подставляем
+  # значение из --drop-timeout, иначе таймер снимет DROP через 600 с.
+  DROP_TIMEOUT="${DROP_TIMEOUT}" envsubst '${DROP_TIMEOUT}' \
+    < k8s/chaos/zone-isolate-daemonset.yaml |
+    kubectl apply -f - >/dev/null ||
     die "не удалось применить k8s/chaos/zone-isolate-daemonset.yaml"
   # Метка включает nodeSelector: без неё DaemonSet никуда не встанет.
   for node in "${zone_nodes[@]}"; do

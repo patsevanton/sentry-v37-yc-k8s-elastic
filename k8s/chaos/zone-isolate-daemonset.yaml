@@ -71,7 +71,7 @@ spec:
               sleep infinity
           env:
             - name: DROP_TIMEOUT
-              value: "600"
+              value: "${DROP_TIMEOUT}"
           securityContext:
             capabilities:
               add:

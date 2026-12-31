@@ -1,8 +1,40 @@
-import json
-import copy
+"""Дописывает панели Kafka в JSON дашборда Grafana.
 
-src_path = "/home/user/github/patsevanton/sentry-v29-yc-k8s-elastic/dashboard/yc-managed-kafka-overview.json"
-with open(src_path, "r", encoding="utf-8") as f:
+Исходный дашборд `yc-managed-kafka-overview.json` в этом репозитории не
+хранится: путь к нему передаётся первым аргументом или переменной окружения
+KAFKA_DASHBOARD_JSON. Результат по умолчанию перезаписывает исходный файл;
+куда писать — можно задать вторым аргументом или --output.
+
+Использование:
+  python3 scripts/update_kafka_dashboard.py path/to/yc-managed-kafka-overview.json
+  KAFKA_DASHBOARD_JSON=... python3 scripts/update_kafka_dashboard.py -o out.json
+"""
+
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "src",
+    nargs="?",
+    default=os.environ.get("KAFKA_DASHBOARD_JSON", ""),
+    help="исходный JSON дашборда (или переменная KAFKA_DASHBOARD_JSON)",
+)
+parser.add_argument(
+    "-o",
+    "--output",
+    default="",
+    help="куда записать результат (по умолчанию — поверх исходного файла)",
+)
+args = parser.parse_args()
+if not args.src:
+    parser.error("не задан путь к дашборду: аргумент или KAFKA_DASHBOARD_JSON")
+src_path = Path(args.src)
+out_path = Path(args.output) if args.output else src_path
+with src_path.open("r", encoding="utf-8") as f:
     data = json.load(f)
 
 existing = data["panels"]
@@ -222,7 +254,7 @@ new_panels.append(
 existing.extend(new_panels)
 data["panels"] = existing
 
-with open(src_path, "w", encoding="utf-8") as f:
+with out_path.open("w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
 
 print(f"Done. Total panels: {len(existing)}")

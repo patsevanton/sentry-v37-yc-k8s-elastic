@@ -17,7 +17,10 @@
 #   узлы по 16 vCPU / 64 GiB / 50 GiB boot: до 4 в A и D, 2 в F — квота
 #   compute.instanceCores.count.ru-central1-f = 32 vCPU, запросы на 36, 48 и
 #   64 vCPU отклонены quota-manager; после увеличения квоты поставить 4 и для F;
-#   тома Kafka/ClickHouse/Keeper — ~160 GiB на зону сверх boot-дисков.
+#   тома на зону сверх boot-дисков — 175 GiB: Kafka broker 100 GiB,
+#   контроллер Kafka 10 GiB, реплика ClickHouse 40 GiB, Keeper 10 GiB,
+#   vmstorage 10 GiB, vmselect 1 GiB, Alertmanager 1 GiB, Grafana 1 GiB,
+#   taskbroker 1 GiB, symbolicator 1 GiB.
 # Если меняете пресеты или max узлов в terraform/k8s.tf — правьте константы ниже.
 #
 # Использование:
@@ -42,8 +45,11 @@ declare -A ZONE_NODES=([ru-central1-a]=4 [ru-central1-d]=4 [ru-central1-f]=2)
 NODE_VCPU=16
 NODE_MEMORY_GIB=64
 NODE_BOOT_GIB=50
-# Kafka broker 100 GiB + реплика ClickHouse 50 GiB + Keeper 10 GiB в каждой зоне.
-ZONE_VOLUMES_GIB=160
+# Тома в каждой зоне (PVC по одному на зону у реплицированных сервисов):
+# Kafka broker 100 + контроллер Kafka 10 + реплика ClickHouse 40 + Keeper 10 +
+# vmstorage 10 + vmselect 1 + Alertmanager 1 + Grafana 1 + taskbroker 1 +
+# symbolicator 1 = 175 GiB.
+ZONE_VOLUMES_GIB=175
 
 CLOUD_ID="$(yc resource-manager folder get "${FOLDER_ID}" --format json 2>/dev/null | jq -r '.cloud_id // empty')"
 [[ -n "${CLOUD_ID}" ]] || { echo "ERROR: не удалось определить cloud_id для папки ${FOLDER_ID}" >&2; exit 1; }
