@@ -101,7 +101,10 @@ chaos_skip_parts=()
 for kind in "${chaos_kinds[@]}"; do
   chaos_skip_parts+=("chaos-mesh.org/v1alpha1/${kind}")
 done
-chaos_skip="$(IFS=,; echo "${chaos_skip_parts[*]}")"
+chaos_skip="$(
+  IFS=,
+  echo "${chaos_skip_parts[*]}"
+)"
 
 # kubeconform запускается из каталога с рендером, чтобы в сообщениях об
 # ошибках были те же пути, что и в репозитории. Каталог кэша схем задаём

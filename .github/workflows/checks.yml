@@ -37,15 +37,16 @@ jobs:
       - name: Validate manifests
         run: ./scripts/validate-manifests.sh
 
-  # Повторяет локальные хуки .pre-commit-config.yaml (кроме ручного
-  # validate-manifests — его гоняет job manifests) и дополнительно сканирует
-  # историю gitleaks.
+  # Повторяет локальные хуки .pre-commit-config.yaml (кроме ручных
+  # validate-manifests — его гоняет job manifests — и lychee) и дополнительно
+  # сканирует историю gitleaks и валидирует Terraform.
   linters:
     runs-on: ubuntu-latest
     env:
       PRE_COMMIT_VERSION: 4.7.0
       YAMLLINT_VERSION: 1.37.1
       RUFF_VERSION: 0.17.8
+      SHFMT_VERSION: 3.12.0
       TERRAFORM_VERSION: 1.15.5
       TFLINT_VERSION: 0.66.0
       HADOLINT_VERSION: 2.20.0
@@ -78,6 +79,9 @@ jobs:
           sudo curl -fsSL -o /usr/local/bin/hadolint \
             "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
           sudo chmod +x /usr/local/bin/hadolint
+          sudo curl -fsSL -o /usr/local/bin/shfmt \
+            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          sudo chmod +x /usr/local/bin/shfmt
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin actionlint
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
@@ -85,6 +89,7 @@ jobs:
           terraform version
           tflint --version
           hadolint --version
+          shfmt --version
           actionlint --version
           gitleaks version
           shellcheck --version
@@ -93,7 +98,16 @@ jobs:
           pre-commit --version
 
       - name: Run pre-commit hooks
+        # В CI push в main — штатный сценарий, а no-commit-to-branch запрещает
+        # коммиты в main только локально.
+        env:
+          SKIP: no-commit-to-branch
         run: pre-commit run --all-files --show-diff-on-failure
+
+      - name: Validate Terraform
+        run: |
+          terraform -chdir=terraform init -backend=false -input=false
+          terraform -chdir=terraform validate
 
       - name: Scan git history with gitleaks
         run: pre-commit run --hook-stage manual gitleaks-history

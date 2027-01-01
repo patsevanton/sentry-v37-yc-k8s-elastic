@@ -65,8 +65,9 @@ def demo_message():
 @app.get("/demo/transaction")
 def demo_transaction():
     require_dsn()
-    with sentry_sdk.start_span(op="demo.task", name="outer"), sentry_sdk.start_span(
-        op="demo.subtask", name="inner"
+    with (
+        sentry_sdk.start_span(op="demo.task", name="outer"),
+        sentry_sdk.start_span(op="demo.subtask", name="inner"),
     ):
         pass
     return {"ok": True, "event": "transaction_spans"}

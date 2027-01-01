@@ -14,6 +14,7 @@
 Без `--duration` работает до SIGINT/SIGTERM. Завершается по сигналу, чтобы
 тест мог остановить нагрузку сразу после замера.
 """
+
 import argparse
 import json
 import signal
@@ -58,9 +59,11 @@ def envelope(key, scheme, host, port, project, event_id):
         "extra": {"probe": True},
     }
     body = "\n".join(
-        (json.dumps(header, separators=(",", ":")),
-         json.dumps({"type": "event"}, separators=(",", ":")),
-         json.dumps(event, separators=(",", ":")))
+        (
+            json.dumps(header, separators=(",", ":")),
+            json.dumps({"type": "event"}, separators=(",", ":")),
+            json.dumps(event, separators=(",", ":")),
+        )
     )
     url = f"{scheme}://{netloc}/api/{project}/envelope/?sentry_key={key}"
     return url, body.encode()
@@ -89,8 +92,11 @@ def main():
             event_id = uuid.uuid4().hex
             url, body = envelope(key, scheme, host, port, project, event_id)
             request = urllib.request.Request(
-                url, data=body, method="POST",
-                headers={"Content-Type": "application/x-sentry-envelope"})
+                url,
+                data=body,
+                method="POST",
+                headers={"Content-Type": "application/x-sentry-envelope"},
+            )
             t0 = time.time()
             status = 0
             try:

@@ -8,6 +8,7 @@ JSON с принятым темпом, p99 и долей 429 отдельно д
   ./scripts/load-summary.py load.csv --before-end 1000 \\
       --during-start 1000 --during-end 1600
 """
+
 import argparse
 import json
 import statistics
@@ -63,13 +64,18 @@ def main():
     before = [s for s in samples if s[0] < args.before_end]
     during = [s for s in samples if args.during_start <= s[0] < args.during_end]
     after = [s for s in samples if s[0] >= args.during_end]
-    print(json.dumps({
-        "started_at": first,
-        "finished_at": last,
-        "before": phase(before, max(0.0, args.before_end - first)),
-        "during": phase(during, max(0.0, args.during_end - args.during_start)),
-        "after": phase(after, max(0.0, after_end - args.during_end)),
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "started_at": first,
+                "finished_at": last,
+                "before": phase(before, max(0.0, args.before_end - first)),
+                "during": phase(during, max(0.0, args.during_end - args.during_start)),
+                "after": phase(after, max(0.0, after_end - args.during_end)),
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

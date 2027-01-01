@@ -123,11 +123,11 @@ fi
 # --- 2. Проекты, DSN и Secret'ы ----------------------------------------------
 echo "==> создаю проекты и DSN в Sentry"
 SENTRY_URL="${SENTRY_URL}" \
-SENTRY_ORG="${SENTRY_ORG}" \
-SENTRY_TEAM="${SENTRY_TEAM}" \
-SENTRY_AUTH_TOKEN="${SENTRY_AUTH_TOKEN}" \
-DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
-DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
+  SENTRY_ORG="${SENTRY_ORG}" \
+  SENTRY_TEAM="${SENTRY_TEAM}" \
+  SENTRY_AUTH_TOKEN="${SENTRY_AUTH_TOKEN}" \
+  DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
+  DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
   bash scripts/bootstrap-sentry-projects.sh
 
 # --- 3. Демо-клиенты ---------------------------------------------------------
@@ -136,7 +136,7 @@ echo "==> применяю манифесты демо-клиентов"
 # значения, иначе kubectl применит их в demo-python/demo-nodejs.
 render_demo() {
   DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
-  DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
+    DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
     envsubst "\${DEMO_NAMESPACE_PYTHON} \${DEMO_NAMESPACE_NODE}" <"$1"
 }
 render_demo demo/demo-python/deployment-python.yaml | kubectl apply -f -
@@ -153,8 +153,8 @@ sleep 20
 for project in demo-python demo-node; do
   count="$(curl -s --max-time 30 \
     -H "Authorization: Bearer ${SENTRY_AUTH_TOKEN}" \
-    "${SENTRY_URL}/api/0/projects/${SENTRY_ORG}/${project}/issues/" \
-    | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)"
+    "${SENTRY_URL}/api/0/projects/${SENTRY_ORG}/${project}/issues/" |
+    python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)"
   echo "    ${project}: issues=${count}"
 done
 
