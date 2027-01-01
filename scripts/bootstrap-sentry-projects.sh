@@ -65,7 +65,7 @@ PYTHON_DSN="$(ensure_dsn "demo-python")"
 render_ns() {
   DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
   DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
-    envsubst '${DEMO_NAMESPACE_PYTHON} ${DEMO_NAMESPACE_NODE}' <"$1"
+    envsubst "\${DEMO_NAMESPACE_PYTHON} \${DEMO_NAMESPACE_NODE}" <"$1"
 }
 render_ns demo/demo-nodejs/namespace.yaml | kubectl apply -f -
 render_ns demo/demo-python/namespace.yaml | kubectl apply -f -

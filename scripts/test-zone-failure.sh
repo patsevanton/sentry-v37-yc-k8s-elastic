@@ -940,7 +940,7 @@ apply_zone_drop() {
     die "не удалось создать namespace ${ZONE_ISOLATE_NS}"
   # DROP_TIMEOUT в манифесте — плейсхолдер ${DROP_TIMEOUT}: подставляем
   # значение из --drop-timeout, иначе таймер снимет DROP через 600 с.
-  DROP_TIMEOUT="${DROP_TIMEOUT}" envsubst '${DROP_TIMEOUT}' \
+  DROP_TIMEOUT="${DROP_TIMEOUT}" envsubst "\${DROP_TIMEOUT}" \
     < k8s/chaos/zone-isolate-daemonset.yaml |
     kubectl apply -f - >/dev/null ||
     die "не удалось применить k8s/chaos/zone-isolate-daemonset.yaml"
@@ -1342,11 +1342,23 @@ fmt() {
   [[ -z "${1:-}" ]] && printf '—' || printf '%s' "$1"
 }
 
+case "${METHOD}" in
+  drop)
+    method_desc="iptables DROP на ${DROP_TIMEOUT} с"
+    ;;
+  nlb-disable)
+    method_desc="зона выключена на NLB ${NLB} на ${NLB_HOLD} с (disabled_until: ${NLB_DISABLED_UNTIL:-n/a})"
+    ;;
+  *)
+    method_desc="остановка ВМ узла"
+    ;;
+esac
+
 cat >"${REPORT_MD}" <<EOF
 # Тест отказа зоны ${ZONE}
 
 - Начало: ${STARTED_AT}, конец: ${finished_at}
-- Способ отказа: $([[ "${METHOD}" == "drop" ]] && echo "iptables DROP на ${DROP_TIMEOUT} с" || { [[ "${METHOD}" == "nlb-disable" ]] && echo "зона выключена на NLB ${NLB} на ${NLB_HOLD} с (disabled_until: ${NLB_DISABLED_UNTIL:-n/a})" || echo 'остановка ВМ узла'; })
+- Способ отказа: ${method_desc}
 - Узлы зоны: ${zone_nodes[*]}
 - Узел замера: \`${NODE}\`${instance_id:+, ВМ: \`${instance_id}\`}
 - Узлы зоны после: ${node_names_after:-нет}

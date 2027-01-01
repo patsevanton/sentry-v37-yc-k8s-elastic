@@ -36,3 +36,64 @@ jobs:
 
       - name: Validate manifests
         run: ./scripts/validate-manifests.sh
+
+  # Повторяет локальные хуки .pre-commit-config.yaml (кроме ручного
+  # validate-manifests — его гоняет job manifests) и дополнительно сканирует
+  # историю gitleaks.
+  linters:
+    runs-on: ubuntu-latest
+    env:
+      PRE_COMMIT_VERSION: 4.7.0
+      YAMLLINT_VERSION: 1.37.1
+      RUFF_VERSION: 0.17.8
+      TERRAFORM_VERSION: 1.15.5
+      TFLINT_VERSION: 0.66.0
+      HADOLINT_VERSION: 2.20.0
+      ACTIONLINT_VERSION: 1.7.12
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - name: Checkout repository
+        run: |
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --quiet origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Install linters
+        run: |
+          python3 -m pip install --quiet \
+            "pre-commit==${PRE_COMMIT_VERSION}" \
+            "yamllint==${YAMLLINT_VERSION}" \
+            "ruff==${RUFF_VERSION}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck unzip
+          curl -fsSL -o "${RUNNER_TEMP}/tflint.zip" \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          sudo unzip -q -o "${RUNNER_TEMP}/tflint.zip" -d /usr/local/bin
+          sudo curl -fsSL -o /usr/local/bin/hadolint \
+            "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          sudo chmod +x /usr/local/bin/hadolint
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin actionlint
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          terraform version
+          tflint --version
+          hadolint --version
+          actionlint --version
+          gitleaks version
+          shellcheck --version
+          ruff --version
+          yamllint --version
+          pre-commit --version
+
+      - name: Run pre-commit hooks
+        run: pre-commit run --all-files --show-diff-on-failure
+
+      - name: Scan git history with gitleaks
+        run: pre-commit run --hook-stage manual gitleaks-history

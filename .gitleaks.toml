@@ -1,0 +1,14 @@
+# Правила gitleaks: стандартный набор плюс allowlist для исторической находки.
+#
+# 9f05169 (docs: add installation instructions for Sentry CLI...) содержал в
+# README.md пример токена SENTRY_AUTH_TOKEN, который gitleaks принимает за
+# настоящий токен Sentry; из текущего README он убран. История не
+# переписывается, поэтому allowlist ограничен одним коммитом.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Исторический пример SENTRY_AUTH_TOKEN в README.md коммита 9f05169"
+commits = [
+  "9f05169a97836674527a72f63ed3b42024cad2d2eff368d4c92f8539e9091099",
+]
