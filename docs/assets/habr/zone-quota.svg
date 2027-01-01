@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700">
+  <defs/>
+  <g id="background"><rect x="0" y="0" width="1200" height="700" fill="#FFFFFF"/></g>
+  <g id="containers"/>
+  <g id="nodes">
+    <rect x="300" y="170" width="512" height="70" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="812" y="170" width="256" height="70" rx="8" fill="#BEE3F8" stroke="#63B3ED" stroke-width="1.5"/>
+    <rect x="300" y="330" width="512" height="70" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="812" y="330" width="256" height="70" rx="8" fill="#C6F6D5" stroke="#68D391" stroke-width="1.5"/>
+    <rect x="300" y="490" width="256" height="70" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="60" y="600" width="540" height="60" rx="8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+    <rect x="660" y="600" width="540" height="60" rx="8" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="600" y="38" text-anchor="middle" font-size="20" font-weight="bold">Запас vCPU при потере одной зоны</text>
+    <text x="600" y="66" text-anchor="middle" font-size="13">Старт: 4 / 4 / 2 узла по 16 vCPU · квоты зон на 31.12.2026 · масштаб 8 px на vCPU</text>
+    <text x="300" y="112" font-size="13" font-weight="bold" fill="#4A5568">Занято текущими узлами</text>
+    <text x="1068" y="112" text-anchor="end" font-size="13" font-weight="bold" fill="#4A5568">Свободно внутри квоты</text>
+    <text x="60" y="196" font-size="15" font-weight="bold">ru-central1-a</text>
+    <text x="60" y="222" font-size="12" fill="#4A5568">4 узла · 64 / 96 vCPU</text>
+    <text x="60" y="356" font-size="15" font-weight="bold">ru-central1-d</text>
+    <text x="60" y="382" font-size="12" fill="#4A5568">4 узла · 64 / 96 vCPU</text>
+    <text x="60" y="516" font-size="15" font-weight="bold">ru-central1-f</text>
+    <text x="60" y="542" font-size="12" fill="#4A5568">2 узла · 32 / 32 vCPU</text>
+    <text x="556" y="202" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">занято · 64 vCPU</text>
+    <text x="556" y="223" text-anchor="middle" font-size="12" fill="#FFFFFF">4 × 16</text>
+    <text x="940" y="202" text-anchor="middle" font-size="14" font-weight="bold" fill="#2B6CB0">запас · 32 vCPU</text>
+    <text x="940" y="223" text-anchor="middle" font-size="12" fill="#2B6CB0">ещё 2 узла по 16</text>
+    <text x="556" y="362" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">занято · 64 vCPU</text>
+    <text x="556" y="383" text-anchor="middle" font-size="12" fill="#FFFFFF">4 × 16</text>
+    <text x="940" y="362" text-anchor="middle" font-size="14" font-weight="bold" fill="#276749">запас · 32 vCPU</text>
+    <text x="940" y="383" text-anchor="middle" font-size="12" fill="#276749">ещё 2 узла по 16</text>
+    <text x="428" y="522" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">занято · 32 vCPU · запаса нет</text>
+    <text x="428" y="543" text-anchor="middle" font-size="12" fill="#FFFFFF">2 × 16 — квота выбрана целиком</text>
+    <text x="300" y="574" text-anchor="middle" font-size="11" fill="#4A5568">0</text>
+    <text x="556" y="574" text-anchor="middle" font-size="11" fill="#4A5568">32</text>
+    <text x="812" y="574" text-anchor="middle" font-size="11" fill="#4A5568">64</text>
+    <text x="1068" y="574" text-anchor="middle" font-size="11" fill="#4A5568">96 vCPU</text>
+    <text x="330" y="626" text-anchor="middle" font-size="14" font-weight="bold" fill="#2B6CB0">Потеря A или D</text>
+    <text x="330" y="648" text-anchor="middle" font-size="12" fill="#2B6CB0">в живой A/D остаётся до 32 vCPU · F не добавляет запас</text>
+    <text x="930" y="626" text-anchor="middle" font-size="14" font-weight="bold" fill="#C46A2F">Полный переезд трёх зон в две</text>
+    <text x="930" y="648" text-anchor="middle" font-size="12" fill="#C46A2F">в текущие квоты не помещается: нужен запас в F выше 32 vCPU</text>
+  </g>
+  <g id="connections"/>
+</svg>

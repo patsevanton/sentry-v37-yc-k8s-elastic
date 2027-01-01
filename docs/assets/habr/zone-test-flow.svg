@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" width="1240" height="900">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1240" height="900" fill="#FFFFFF"/></g>
+  <g id="containers"/>
+  <g id="nodes">
+    <rect x="440" y="100" width="360" height="70" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="440" y="210" width="360" height="60" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="460" y="310" width="320" height="60" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+    <rect x="60" y="430" width="320" height="110" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="460" y="430" width="320" height="110" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="860" y="430" width="320" height="110" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="350" y="600" width="540" height="70" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="350" y="720" width="540" height="70" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="400" y="830" width="440" height="50" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="620" y="38" text-anchor="middle" font-size="20" font-weight="bold">Как test-zone-failure.sh проводит отказ зоны</text>
+    <text x="620" y="66" text-anchor="middle" font-size="13">Только одноразовый стенд · без drain · восстанавливается узел или внешний маршрут</text>
+    <text x="620" y="130" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Preflight: раскладка 1/1/1</text>
+    <text x="620" y="155" text-anchor="middle" font-size="12" fill="#FFFFFF">ClickHouse · Keeper · Kafka · vmstorage</text>
+    <text x="620" y="237" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Снимок состояния</text>
+    <text x="620" y="259" text-anchor="middle" font-size="12" fill="#FFFFFF">поды · реплики · кворум · managed-БД</text>
+    <text x="620" y="337" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Метод отказа</text>
+    <text x="620" y="359" text-anchor="middle" font-size="12" fill="#FFFFFF">stop · drop · nlb-disable</text>
+    <text x="220" y="460" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">stop</text>
+    <text x="220" y="487" text-anchor="middle" font-size="12" fill="#FFFFFF">остановка ВМ узла</text>
+    <text x="220" y="509" text-anchor="middle" font-size="12" fill="#FFFFFF">failover PostgreSQL и Valkey</text>
+    <text x="220" y="531" text-anchor="middle" font-size="12" fill="#FFFFFF">ВМ пересоздаёт node group</text>
+    <text x="620" y="460" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">drop</text>
+    <text x="620" y="487" text-anchor="middle" font-size="12" fill="#FFFFFF">iptables DROP на всей зоне</text>
+    <text x="620" y="509" text-anchor="middle" font-size="12" fill="#FFFFFF">DaemonSet · --drop-timeout</text>
+    <text x="620" y="531" text-anchor="middle" font-size="12" fill="#FFFFFF">досрочно правила не снять</text>
+    <text x="1020" y="460" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">nlb-disable</text>
+    <text x="1020" y="487" text-anchor="middle" font-size="12" fill="#FFFFFF">зона выключена на NLB</text>
+    <text x="1020" y="509" text-anchor="middle" font-size="12" fill="#FFFFFF">trap возвращает зону</text>
+    <text x="1020" y="531" text-anchor="middle" font-size="12" fill="#FFFFFF">узлы и поды не трогаются</text>
+    <text x="620" y="630" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Ожидание и замеры</text>
+    <text x="620" y="654" text-anchor="middle" font-size="12" fill="#FFFFFF">HTTP Sentry · ClickHouse · Keeper · Kafka · нагрузка и алерты</text>
+    <text x="620" y="750" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Восстановление и стабилизация</text>
+    <text x="620" y="774" text-anchor="middle" font-size="12" fill="#FFFFFF">ClickHouse 3/3 · Kafka без under-replicated · поды Running</text>
+    <text x="620" y="861" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">report.md · report.json · load.csv · snapshot.log</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M 620 170 L 620 210" marker-end="url(#arrowhead)"/>
+    <path d="M 620 270 L 620 310" marker-end="url(#arrowhead)"/>
+    <path d="M 620 370 L 620 400 L 220 400 L 220 430" marker-end="url(#arrowhead)"/>
+    <path d="M 620 370 L 620 430" marker-end="url(#arrowhead)"/>
+    <path d="M 620 370 L 620 400 L 1020 400 L 1020 430" marker-end="url(#arrowhead)"/>
+    <path d="M 220 540 L 220 570 L 620 570 L 620 600" marker-end="url(#arrowhead)"/>
+    <path d="M 620 540 L 620 600" marker-end="url(#arrowhead)"/>
+    <path d="M 1020 540 L 1020 570 L 620 570 L 620 600" marker-end="url(#arrowhead)"/>
+    <path d="M 620 670 L 620 720" marker-end="url(#arrowhead)"/>
+    <path d="M 620 790 L 620 830" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>

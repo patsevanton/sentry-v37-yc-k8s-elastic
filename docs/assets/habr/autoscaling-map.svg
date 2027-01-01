@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 720" width="1320" height="720">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1320" height="720" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="40" y="110" width="570" height="470" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="650" y="110" width="630" height="470" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5" stroke-dasharray="7,4"/>
+  </g>
+  <g id="nodes">
+    <rect x="80" y="170" width="490" height="60" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="80" y="280" width="230" height="70" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="350" y="280" width="220" height="70" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="80" y="390" width="230" height="70" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="350" y="390" width="220" height="70" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="80" y="500" width="230" height="60" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="350" y="500" width="220" height="60" rx="8" fill="#718096" stroke="#4A5568" stroke-width="2"/>
+    <rect x="700" y="170" width="540" height="60" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+    <rect x="700" y="280" width="540" height="70" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="700" y="390" width="540" height="70" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="700" y="500" width="540" height="60" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="40" y="620" width="1240" height="60" rx="8" fill="#F7FAFC" stroke="#A0AEC0" stroke-width="1.5"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="660" y="38" text-anchor="middle" font-size="20" font-weight="bold">Автоскейлинг: два сигнала, разные границы</text>
+    <text x="660" y="66" text-anchor="middle" font-size="13">HPA и KEDA не управляют одним Deployment · KEDA читает lag из vmselect</text>
+    <text x="60" y="144" font-size="14" font-weight="bold" fill="#2B6CB0">HPA по CPU · Horizontal Pod Autoscaler</text>
+    <text x="670" y="144" font-size="14" font-weight="bold" fill="#C46A2F">KEDA по Kafka lag · ScaledObject</text>
+    <text x="325" y="197" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">CPU utilization → HPA</text>
+    <text x="325" y="218" text-anchor="middle" font-size="12" fill="#FFFFFF">масштабируются stateless-компоненты и пулы задач</text>
+    <text x="195" y="309" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Relay</text>
+    <text x="195" y="333" text-anchor="middle" font-size="12" fill="#FFFFFF">до 12 реплик</text>
+    <text x="460" y="309" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Web</text>
+    <text x="460" y="333" text-anchor="middle" font-size="12" fill="#FFFFFF">HPA чарта Sentry</text>
+    <text x="195" y="419" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskworker-default</text>
+    <text x="195" y="443" text-anchor="middle" font-size="12" fill="#FFFFFF">пул default</text>
+    <text x="460" y="419" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskworker-long</text>
+    <text x="460" y="443" text-anchor="middle" font-size="12" fill="#FFFFFF">пул long</text>
+    <text x="195" y="526" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskworker-products</text>
+    <text x="195" y="547" text-anchor="middle" font-size="12" fill="#FFFFFF">пул products</text>
+    <text x="460" y="526" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">ingest — не здесь</text>
+    <text x="460" y="547" text-anchor="middle" font-size="12" fill="#FFFFFF">он управляется KEDA</text>
+    <text x="970" y="197" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">kafka_consumergroup_lag</text>
+    <text x="970" y="218" text-anchor="middle" font-size="12" fill="#FFFFFF">Kafka Exporter → vmselect → KEDA</text>
+    <text x="970" y="309" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ingest-consumer-events</text>
+    <text x="970" y="333" text-anchor="middle" font-size="12" fill="#FFFFFF">группа ingest-consumer · min 1 / max 24 · порог 5000</text>
+    <text x="970" y="419" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Snuba consumers</text>
+    <text x="970" y="443" text-anchor="middle" font-size="12" fill="#FFFFFF">snuba-consumers + transactions_group · min 1 / max 12</text>
+    <text x="970" y="526" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">sentry-taskworker-ingest</text>
+    <text x="970" y="547" text-anchor="middle" font-size="12" fill="#FFFFFF">lag taskworker-ingest · min 1 / max 30 · HPA чарта выключен</text>
+    <text x="660" y="646" text-anchor="middle" font-size="14" font-weight="bold">Партиции — потолок параллелизма: ingest-events 48 / concurrency 2 = maxReplicaCount 24</text>
+    <text x="660" y="668" text-anchor="middle" font-size="12">taskworker Kafka не читает: taskbroker отдаёт задачи по gRPC, поэтому важен лаг именно taskworker-ingest</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M 1240 200 L 1260 200 L 1260 315 L 1240 315" marker-end="url(#arrowhead)"/>
+    <path d="M 1240 200 L 1260 200 L 1260 425 L 1240 425" marker-end="url(#arrowhead)"/>
+    <path d="M 1240 200 L 1260 200 L 1260 530 L 1240 530" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>

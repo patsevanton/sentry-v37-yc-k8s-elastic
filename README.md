@@ -160,6 +160,10 @@ nodestore:
 
 Удаление по возрасту делает lifecycle бакета, а не Sentry: у плагина `cleanup()` — no-op, пока не включён `delete_through`, а `delete_through` чистит PostgreSQL, а не бакет. Правило бакета на день длиннее `sentry.cleanup.days`: Sentry успевает удалить строки событий из PostgreSQL, и детали ещё существующих событий не начинают отдавать 500. Lifecycle применяется асинхронно, фактический ретеншн — `days + 1…2`. Отдельный CronJob чарта (`sentry.cleanup`) чистит PostgreSQL и nodestore; в шаблоне заданы `activeDeadlineSeconds: 7200`, `concurrencyPolicy: Forbid` и `days = var.sentry_cleanup_days` (по умолчанию 90).
 
+![Жизненный цикл nodestore: cleanup Sentry и lifecycle бакета](docs/assets/habr/nodestore-retention.svg)
+
+*Рисунок 3. Sentry cleanup удаляет строки событий из PostgreSQL на 90-й день, а lifecycle бакета удаляет объекты из S3 на 91-й день и позже.*
+
 ### 3.5. Автоскейлинг: HPA по CPU и KEDA по Kafka lag
 
 Автоскейлинг разделён по типу нагрузки:
@@ -173,6 +177,10 @@ nodestore:
 
 `pollingInterval` и `cooldownPeriod` в `ScaledObject` не заданы намеренно: KEDA 2.21 применяет их только при `minReplicaCount: 0`, а с `minReplicaCount: 1` они инертны и дают предупреждение при `kubectl apply`. Вместо них задано поведение HPA: `scaleUp.stabilizationWindowSeconds: 0` и `scaleDown.stabilizationWindowSeconds: 300`. Резкий scale-up группы одним шагом нужен потому, что постепенный рост по 4 пода даёт несколько ревизий группы подряд, и arroyo успевает словить таймаут коммита офсетов при ребалансе.
 
+![Карта автоскейлинга: HPA по CPU и KEDA по Kafka lag](docs/assets/habr/autoscaling-map.svg)
+
+*Рисунок 4. Два сигнала автоскейлинга, их триггеры и границы реплик.*
+
 **Relay и taskbroker отдельно не настраиваются.** Taskbroker работает на SQLite: перевести его на PostgreSQL в текущей конфигурации нельзя. Чарт требует прямое подключение к primary и не допускает PgBouncer в transaction-режиме, а Managed PostgreSQL отдаёт подключения через порт 6432 с `pooling_mode = "TRANSACTION"`. Для перехода понадобится прямой доступ к primary и поднятый `max_connections`: каждая реплика открывает 128 соединений, migrate Job — ещё 64.
 
 ### 3.6. Вход: Traefik ×2 и health check NLB
@@ -185,11 +193,15 @@ Terraform ставит Traefik сам (`helm_release.traefik` в `terraform/k8s.
 
 `externalTrafficPolicy: Local` обязателен вместе с такой проверкой: при `Cluster` TCP-проверка NLB отвечает kube-proxy на любом узле, а не Traefik, и узел без пода остаётся в балансировке. С `Local` узлы без пода Traefik исключаются, и трафик не ходит через мёртвую зону транзитом. Плата — при двух репликах на три зоны одна зона всегда без пода Traefik, и она не участвует во внешней балансировке.
 
+![externalTrafficPolicy Local и health check NLB](docs/assets/habr/ingress-local.svg)
+
+*Рисунок 5. NLB исключает узел без пода Traefik из балансировки; бюджет обнаружения отказа — 6 с плюс задержка балансировщика.*
+
 ### 3.7. Два способа наблюдать Sentry
 
 ![Два способа наблюдать Sentry](docs/assets/habr/monitoring-options.svg)
 
-*Рисунок 3. Экспортёр отдаёт метрики в VictoriaMetrics; плагин Grafana ходит в API Sentry на каждый refresh.*
+*Рисунок 6. Экспортёр отдаёт метрики в VictoriaMetrics; плагин Grafana ходит в API Sentry на каждый refresh.*
 
 Экспортёр [sentry-prometheus-exporter](https://github.com/italux/sentry-prometheus-exporter) отдаёт метрики в формате Prometheus: их видно в VictoriaMetrics, есть история и алерты vmalert. Цена — обход всех проектов организации, окружений и окон issue, плюс отдельный запрос `current-release` на каждый открытый issue. На стенде с многими проектами сбор занимает минуты: экспортёр упирается в `scrapeTimeout` и падает с `OOMKilled`. Лечится ограничением списка проектов через ConfigMap `sentry-exporter-config` (`projects=demo-python,demo-nodejs`) и одним gunicorn-воркером с одним thread, потому что каждый воркер собирает метрики сам.
 
@@ -221,6 +233,10 @@ Terraform ставит Traefik сам (`helm_release.traefik` в `terraform/k8s.
 Инфраструктура применяется одним root Terraform-стеком в каталоге [`terraform/`](terraform): там лежат все `*.tf`. Шаблоны values (`values_sentry.yaml.tpl`, `vmks-values.yaml.tftpl`) остаются в корне, там же появляются сгенерированные `values_sentry.yaml`, `vmks-values.yaml` и Secret'ы в `k8s/` — по этим путям их читают `helm` и `kubectl`. Состояние лежит файлом `terraform/terraform.tfstate` (`.gitignore`), `backend` не настроен.
 
 Все команды `terraform` запускаются с `-chdir=terraform`. Порядок установки ниже важен: Helm-чарт Sentry ссылается на ClickHouse, Kafka, PostgreSQL, Valkey, S3 и ScaledObject'ы, поэтому каждая зависимость поднимается раньше Sentry.
+
+![Порядок развёртывания и зависимости](docs/assets/habr/deployment-order.svg)
+
+*Рисунок 7. Что должно быть готово до Helm-релиза Sentry: Terraform, ClickHouse, VictoriaMetrics, KEDA, Kafka и секреты; ScaledObject и мониторинг — после.*
 
 ### 4.1. Подготовка инфраструктуры (Terraform)
 
@@ -861,7 +877,7 @@ echo "http://grafana.${LB_IP}.sslip.io"
 
 ![Раскладка 1/1/1 по зонам](docs/assets/habr/zone-layout.svg)
 
-*Рисунок 4. При жёстком spread по зонам потеря одной колонки оставляет 2 из 3 копий Kafka, Keeper и ClickHouse.*
+*Рисунок 8. При жёстком spread по зонам потеря одной колонки оставляет 2 из 3 копий Kafka, Keeper и ClickHouse.*
 
 Чтобы потеря зоны не уносила кворум, поды разведены жёстким `topologySpreadConstraints` по `topology.kubernetes.io/zone` (`whenUnsatisfiable: DoNotSchedule`, `maxSkew: 1`):
 
@@ -928,6 +944,10 @@ echo "http://grafana.${LB_IP}.sslip.io"
 | `--yes` | выключен | не спрашивать подтверждение |
 
 Скрипт делает шесть шагов: проверяет раскладку 1/1/1, снимает состояние компонентов, выводит зону из строя, ждёт `NotReady` и замеряет недоступность Sentry по HTTP, число живых реплик ClickHouse, кворум Keeper и готовых брокеров Kafka, ждёт восстановления и стабилизации данных (ClickHouse 3/3, Kafka без under-replicated), пишет отчёт. YC разрешает менять зоны NLB не чаще раза в две минуты, поэтому `--nlb-hold` по умолчанию 180 с, а `enable-zones` после ошибки сверяет `disable_zone_statuses`: если `--duration` уже истёк и зона вернулась сама, это не считается сбоем восстановления. В режиме `stop` зона выводится остановкой ВМ (`yc compute instance stop --id`) с принудительным уводом мастера PostgreSQL и Valkey из отключаемой зоны; в режиме `drop` — маркировкой узлов зоны (`chaos.patsevanton/zone-isolate=true`), DaemonSet ставит `DROP`, а через `--drop-timeout` снимает правила сам, после чего скрипт удаляет DaemonSet и метки; в режиме `nlb-disable` — `yc load-balancer nlb disable-zones`, а зона возвращается в балансировку через `trap` и в конце прогона.
+
+![Алгоритм test-zone-failure.sh: preflight, три метода отказа, восстановление](docs/assets/habr/zone-test-flow.svg)
+
+*Рисунок 9. Порядок шагов теста отказа зоны и различия методов `stop`, `drop` и `nlb-disable`.*
 
 Мастер managed-БД не падает вместе с узлом: хост базы — отдельная ВМ, и похостовой остановки в API нет. Поэтому в режиме `stop` скрипт после остановки узла принудительно переводит мастер в живую зону: `yc managed-postgresql cluster start-failover --host <реплика>` и `yc managed-redis cluster start-failover --failover-type switch-from-hostnames`. Если мастер уже вне отключаемой зоны, шаг пропускается. В режиме `drop` мастер не трогается: `iptables` на узлах кластера не задевает хосты managed-сервиса, и проверяется только data plane Sentry.
 
@@ -1008,13 +1028,13 @@ curl -s -o /dev/null -w '%{http_code}\n' "$(terraform -chdir=terraform output -r
 
 ![Восстановление после отказа зоны](docs/assets/habr/zone-recovery.svg)
 
-*Рисунок 5. Тайминги восстановления для `stop` зоны D и `drop` зоны F.*
+*Рисунок 10. Тайминги восстановления для `stop` зоны D и `drop` зоны F.*
 
 Приём событий во время отказа:
 
 ![Приём событий во время отказа зоны](docs/assets/habr/zone-load.svg)
 
-*Рисунок 6. Приём событий во время отказа зоны. Это проверка отказа, а не замер ёмкости: темп пробы около 1 события/с.*
+*Рисунок 11. Приём событий во время отказа зоны. Это проверка отказа, а не замер ёмкости: темп пробы около 1 события/с.*
 
 - **`stop`, зона D.** 1.0 события/с, 0 ошибок, p99 88 мс. Мастер PostgreSQL и Valkey остался в A — failover не потребовался. Полное восстановление за 308 с.
 - **`drop`, зона F.** 0.95 события/с, 4 ошибки (0.54 %), p99 100 мс. Поднялся `ServiceDown` на 298 с и оставался firing до конца прогона (последний опрос на 690 с). Живых реплик ClickHouse было меньше трёх с 175 с, under-replicated partitions выросли до 302 и вернулись к нулю к 804 с. Полное восстановление за 866 с.
@@ -1198,6 +1218,10 @@ TF_VAR_relay_kafka_compression=zstd terraform -chdir=terraform apply
 - **Заморозка квот.** В день крупной аварии облако может не дать создать ВМ в живой зоне, даже если квота была.
 
 **Запас ёмкости на случай потери зоны.** Квоты зон, профиль нод и размеры томов — в [`AGENTS.md`](AGENTS.md), раздел «Зоны доступности стенда». Вывод: при потере зоны A или D две оставшиеся зоны подхватывают нагрузку только частично — в F запаса нет (квота по ядрам целиком уходит на два узла), а в живой A/D остаётся половина квоты сверх текущих четырёх узлов. Полный переезд трёх зон в две текущие квоты не помещается; для этого нужен запас в F — квота должна быть выше 32 vCPU. Запросы на 36, 48 и 64 vCPU отклонены quota-manager 17.12.2026, повторный запрос на 64 vCPU — 31.12.2026, поэтому `max` в `k8s-node-group-f` остаётся 2.
+
+![Запас vCPU по зонам при старте 4/4/2 узла](docs/assets/habr/zone-quota.svg)
+
+*Рисунок 12. Текущее потребление и свободная квота vCPU по зонам: A и D оставляют по 32 vCPU, в F запаса нет.*
 
 **Квота на managed-базы упирается раньше зональных.** На свежем облаке `terraform -chdir=terraform apply` доходит до создания Valkey и падает с `not enough quota`, оставляя половину стенда созданной. Перед развёртыванием проверьте квоты скриптом — он считает и managed-базы, и зональные лимиты — и, если их не хватает, поднимите квоту или уменьшите пресеты:
 

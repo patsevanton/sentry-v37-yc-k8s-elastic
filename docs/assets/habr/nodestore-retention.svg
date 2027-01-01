@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 560" width="1240" height="560">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1240" height="560" fill="#FFFFFF"/></g>
+  <g id="containers"/>
+  <g id="nodes">
+    <rect x="60" y="160" width="260" height="100" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="430" y="160" width="330" height="100" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="880" y="160" width="300" height="100" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="250" y="370" width="740" height="110" rx="8" fill="#F7FAFC" stroke="#A0AEC0" stroke-width="1.5"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="620" y="38" text-anchor="middle" font-size="20" font-weight="bold">Nodestore: сначала cleanup Sentry, затем lifecycle бакета</text>
+    <text x="620" y="66" text-anchor="middle" font-size="13">sentry.cleanup.days = 90 · lifecycle = 91 день · фактически days + 1…2</text>
+    <text x="190" y="190" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">День 0</text>
+    <text x="190" y="218" text-anchor="middle" font-size="13" fill="#FFFFFF">событие записано</text>
+    <text x="190" y="241" text-anchor="middle" font-size="12" fill="#FFFFFF">объект лежит в S3 nodestore</text>
+    <text x="595" y="190" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">День 90 · Sentry cleanup</text>
+    <text x="595" y="218" text-anchor="middle" font-size="13" fill="#FFFFFF">удаляет строки событий из PostgreSQL</text>
+    <text x="595" y="241" text-anchor="middle" font-size="12" fill="#FFFFFF">CronJob: Forbid · deadline 7200 с</text>
+    <text x="1030" y="190" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">День 91+ · lifecycle</text>
+    <text x="1030" y="218" text-anchor="middle" font-size="13" fill="#FFFFFF">удаляет объект из бакета</text>
+    <text x="1030" y="241" text-anchor="middle" font-size="12" fill="#FFFFFF">асинхронно: ещё +1…2 дня</text>
+    <text x="620" y="315" text-anchor="middle" font-size="13" font-weight="bold" fill="#4A5568">Окно в одни сутки: строки уже удалены, объект ещё может оставаться в бакете</text>
+    <text x="620" y="402" text-anchor="middle" font-size="15" font-weight="bold">Почему lifecycle на день позже</text>
+    <text x="620" y="430" text-anchor="middle" font-size="13">Sentry успевает удалить строки событий, и детали ещё существующих событий не начинают отдавать 500</text>
+    <text x="620" y="458" text-anchor="middle" font-size="12">delete_through чистит PostgreSQL, а не бакет · без него cleanup() плагина nodestore — no-op</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M 320 210 L 430 210" marker-end="url(#arrowhead)"/>
+    <path d="M 760 210 L 880 210" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>

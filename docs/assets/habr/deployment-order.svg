@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 720" width="1320" height="720">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1320" height="720" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="40" y="90" width="280" height="590" rx="14" fill="#F0F4F8" stroke="#A0AEC0" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="360" y="90" width="300" height="590" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="680" y="90" width="280" height="590" rx="14" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="1000" y="90" width="280" height="590" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5" stroke-dasharray="7,4"/>
+  </g>
+  <g id="nodes">
+    <rect x="60" y="150" width="240" height="90" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+    <rect x="380" y="150" width="240" height="90" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="380" y="290" width="240" height="90" rx="8" fill="#6B4E91" stroke="#553C7A" stroke-width="2"/>
+    <rect x="380" y="430" width="240" height="90" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="380" y="570" width="240" height="90" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="700" y="150" width="240" height="90" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="700" y="350" width="240" height="100" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="700" y="570" width="240" height="90" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="1020" y="220" width="240" height="100" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="1020" y="480" width="240" height="90" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="660" y="38" text-anchor="middle" font-size="20" font-weight="bold">Порядок развёртывания: зависимости раньше Sentry</text>
+    <text x="660" y="64" text-anchor="middle" font-size="13">Внутри второго этапа порядок не важен; секреты и автоскейлинг привязаны к своим зависимостям</text>
+    <text x="180" y="124" text-anchor="middle" font-size="13" font-weight="bold" fill="#4A5568">1 · ИНФРАСТРУКТУРА</text>
+    <text x="500" y="124" text-anchor="middle" font-size="13" font-weight="bold" fill="#2B6CB0">2 · БАЗОВЫЕ СЕРВИСЫ</text>
+    <text x="820" y="124" text-anchor="middle" font-size="13" font-weight="bold" fill="#276749">3 · SENTRY</text>
+    <text x="1140" y="124" text-anchor="middle" font-size="13" font-weight="bold" fill="#C46A2F">4 · ПОСЛЕ УСТАНОВКИ</text>
+    <text x="180" y="178" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Terraform apply</text>
+    <text x="180" y="203" text-anchor="middle" font-size="12" fill="#FFFFFF">VPC · K8s · PostgreSQL · Valkey</text>
+    <text x="180" y="224" text-anchor="middle" font-size="12" fill="#FFFFFF">S3 · DNS · Traefik</text>
+    <text x="500" y="178" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ClickHouse</text>
+    <text x="500" y="203" text-anchor="middle" font-size="12" fill="#FFFFFF">operator · Keeper · кластер</text>
+    <text x="500" y="224" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.2</text>
+    <text x="500" y="318" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">VictoriaMetrics</text>
+    <text x="500" y="343" text-anchor="middle" font-size="12" fill="#FFFFFF">CRD · PriorityClass · VMKS</text>
+    <text x="500" y="364" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.3</text>
+    <text x="500" y="458" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">KEDA</text>
+    <text x="500" y="483" text-anchor="middle" font-size="12" fill="#FFFFFF">контроллер и CRD</text>
+    <text x="500" y="504" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.4</text>
+    <text x="500" y="598" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Kafka</text>
+    <text x="500" y="623" text-anchor="middle" font-size="12" fill="#FFFFFF">Strimzi · KRaft · топики</text>
+    <text x="500" y="644" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.6</text>
+    <text x="820" y="178" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Secret'ы</text>
+    <text x="820" y="203" text-anchor="middle" font-size="12" fill="#FFFFFF">Kafka · PostgreSQL · Valkey</text>
+    <text x="820" y="224" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.7</text>
+    <text x="820" y="380" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">Sentry 37.1.1</text>
+    <text x="820" y="407" text-anchor="middle" font-size="12" fill="#FFFFFF">helm upgrade --install</text>
+    <text x="820" y="430" text-anchor="middle" font-size="12" fill="#FFFFFF">values_sentry.yaml · §4.8</text>
+    <text x="820" y="598" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ScaledObject ×3</text>
+    <text x="820" y="623" text-anchor="middle" font-size="12" fill="#FFFFFF">ingest · Snuba · taskworker</text>
+    <text x="820" y="644" text-anchor="middle" font-size="12" fill="#FFFFFF">после Sentry и Kafka-метрик</text>
+    <text x="1140" y="250" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Мониторинг</text>
+    <text x="1140" y="277" text-anchor="middle" font-size="12" fill="#FFFFFF">скрейпы · экспортёр Sentry</text>
+    <text x="1140" y="300" text-anchor="middle" font-size="12" fill="#FFFFFF">два дашборда · §4.9</text>
+    <text x="1140" y="508" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Демо-клиенты</text>
+    <text x="1140" y="535" text-anchor="middle" font-size="12" fill="#FFFFFF">deploy-demo.sh</text>
+    <text x="1140" y="556" text-anchor="middle" font-size="12" fill="#FFFFFF">§4.11</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M 300 195 L 340 195 L 340 195 L 380 195" marker-end="url(#arrowhead)"/>
+    <path d="M 300 195 L 340 195 L 340 335 L 380 335" marker-end="url(#arrowhead)"/>
+    <path d="M 300 195 L 340 195 L 340 475 L 380 475" marker-end="url(#arrowhead)"/>
+    <path d="M 300 195 L 340 195 L 340 615 L 380 615" marker-end="url(#arrowhead)"/>
+    <path d="M 620 615 L 660 615 L 660 680 L 970 680 L 970 195 L 940 195" marker-end="url(#arrowhead)"/>
+    <path d="M 940 195 L 970 195 L 970 370 L 940 370" marker-end="url(#arrowhead)"/>
+    <path d="M 620 195 L 660 195 L 660 370 L 700 370" marker-end="url(#arrowhead)"/>
+    <path d="M 620 335 L 660 335 L 660 395 L 700 395" marker-end="url(#arrowhead)"/>
+    <path d="M 620 475 L 660 475 L 660 420 L 700 420" marker-end="url(#arrowhead)"/>
+    <path d="M 620 615 L 660 615 L 660 445 L 700 445" marker-end="url(#arrowhead)"/>
+    <path d="M 820 450 L 820 570" marker-end="url(#arrowhead)"/>
+    <path d="M 940 615 L 980 615 L 980 270 L 1020 270" marker-end="url(#arrowhead)"/>
+    <path d="M 1140 320 L 1140 480" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>
