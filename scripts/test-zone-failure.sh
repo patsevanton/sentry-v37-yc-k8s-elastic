@@ -89,23 +89,75 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --zone) ZONE="${2:-}"; shift 2 ;;
-    --node) NODE="${2:-}"; shift 2 ;;
-    --method) METHOD="${2:-}"; shift 2 ;;
-    --drop-timeout) DROP_TIMEOUT="${2:-}"; shift 2 ;;
-    --nlb) NLB="${2:-}"; shift 2 ;;
-    --nlb-hold) NLB_HOLD="${2:-}"; shift 2 ;;
-    --wait-timeout) WAIT_TIMEOUT="${2:-}"; shift 2 ;;
-    --stabilize-timeout) STABILIZE_TIMEOUT="${2:-}"; shift 2 ;;
-    --poll-interval) POLL_INTERVAL="${2:-}"; shift 2 ;;
-    --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
-    --load-rps) LOAD_RPS="${2:-}"; shift 2 ;;
-    --load-dsn) LOAD_DSN="${2:-}"; shift 2 ;;
-    --no-restore) RESTORE=false; shift ;;
-    --force) FORCE=true; shift ;;
-    --yes) ASSUME_YES=true; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "ERROR: неизвестный аргумент: $1" >&2; usage >&2; exit 2 ;;
+    --zone)
+      ZONE="${2:-}"
+      shift 2
+      ;;
+    --node)
+      NODE="${2:-}"
+      shift 2
+      ;;
+    --method)
+      METHOD="${2:-}"
+      shift 2
+      ;;
+    --drop-timeout)
+      DROP_TIMEOUT="${2:-}"
+      shift 2
+      ;;
+    --nlb)
+      NLB="${2:-}"
+      shift 2
+      ;;
+    --nlb-hold)
+      NLB_HOLD="${2:-}"
+      shift 2
+      ;;
+    --wait-timeout)
+      WAIT_TIMEOUT="${2:-}"
+      shift 2
+      ;;
+    --stabilize-timeout)
+      STABILIZE_TIMEOUT="${2:-}"
+      shift 2
+      ;;
+    --poll-interval)
+      POLL_INTERVAL="${2:-}"
+      shift 2
+      ;;
+    --artifacts-dir)
+      ARTIFACTS_ROOT="${2:-}"
+      shift 2
+      ;;
+    --load-rps)
+      LOAD_RPS="${2:-}"
+      shift 2
+      ;;
+    --load-dsn)
+      LOAD_DSN="${2:-}"
+      shift 2
+      ;;
+    --no-restore)
+      RESTORE=false
+      shift
+      ;;
+    --force)
+      FORCE=true
+      shift
+      ;;
+    --yes)
+      ASSUME_YES=true
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: неизвестный аргумент: $1" >&2
+      usage >&2
+      exit 2
+      ;;
   esac
 done
 
@@ -255,7 +307,7 @@ nlb_disabled_until() {
 
 nlb_disable_zone() {
   local minutes
-  minutes=$(( (NLB_HOLD + 59) / 60 ))
+  minutes=$(((NLB_HOLD + 59) / 60))
   log "Отключаю зону ${ZONE} на NLB ${NLB} на ${minutes} мин"
   yc load-balancer nlb disable-zones "${NLB}" --zones="${ZONE}" \
     --duration="${minutes}m" >/dev/null 2>&1 ||
@@ -495,7 +547,7 @@ wait_master_out_of_zone() {
     redis) label="Valkey" ;;
     *) label="${service}" ;;
   esac
-  deadline=$(( $(date +%s) + DB_FAILOVER_TIMEOUT ))
+  deadline=$(($(date +%s) + DB_FAILOVER_TIMEOUT))
   while [[ $(date +%s) -lt ${deadline} ]]; do
     zone="$(db_master_zone "${service}")"
     if [[ -n "${zone}" && "${zone}" != "${ZONE}" ]]; then
@@ -591,8 +643,14 @@ sentry_code() {
 }
 
 sentry_status() {
-  [[ -n "${SENTRY_URL_RESOLVED}" ]] || { printf 'skip'; return 0; }
-  [[ "${SENTRY_BASELINE_OK}" == true ]] || { printf 'skip'; return 0; }
+  [[ -n "${SENTRY_URL_RESOLVED}" ]] || {
+    printf 'skip'
+    return 0
+  }
+  [[ "${SENTRY_BASELINE_OK}" == true ]] || {
+    printf 'skip'
+    return 0
+  }
   sentry_code
 }
 
@@ -633,7 +691,10 @@ load_start() {
     return 0
   fi
   command -v python3 >/dev/null 2>&1 ||
-    { log "WARN: нет python3 — нагрузочная проба пропущена"; return 0; }
+    {
+      log "WARN: нет python3 — нагрузочная проба пропущена"
+      return 0
+    }
   dsn="$(load_dsn_resolve)"
   if [[ -z "${dsn}" ]]; then
     log "WARN: нет DSN (Secret demo-python/sentry-dsn-python или SENTRY_DSN_PERF) — нагрузочная проба пропущена"
@@ -676,9 +737,12 @@ load_stop() {
 # Сводка по фазам «до / во время / после». Границы — абсолютные epoch-секунды.
 load_summary_json() {
   local before_end during_end after_end
-  [[ -n "${LOAD_CSV}" && -s "${LOAD_CSV}" ]] || { echo '{"enabled": false}'; return 0; }
-  before_end=$(( START_EPOCH + ${t_isolated:-0} ))
-  during_end=$(( START_EPOCH + ${t_data_stabilized:-${t_node_ready:-${t_sentry_ok:-$(elapsed)}}} ))
+  [[ -n "${LOAD_CSV}" && -s "${LOAD_CSV}" ]] || {
+    echo '{"enabled": false}'
+    return 0
+  }
+  before_end=$((START_EPOCH + ${t_isolated:-0}))
+  during_end=$((START_EPOCH + ${t_data_stabilized:-${t_node_ready:-${t_sentry_ok:-$(elapsed)}}}))
   after_end="$(tail -1 "${LOAD_CSV}" | cut -d, -f1)"
   python3 scripts/load-summary.py "${LOAD_CSV}" \
     --before-end "${before_end}" \
@@ -716,7 +780,10 @@ alerts_poll() {
 # закрылся ли за прогон. Алерт, который был firing на последнем опросе,
 # закрытия не дождался — окно теста кончилось раньше.
 alerts_json() {
-  [[ -n "${ALERTS_LOG}" && -s "${ALERTS_LOG}" ]] || { echo '[]'; return 0; }
+  [[ -n "${ALERTS_LOG}" && -s "${ALERTS_LOG}" ]] || {
+    echo '[]'
+    return 0
+  }
   awk -F'\t' -v start="${START_EPOCH}" -v isolated="${t_isolated:-0}" '
     { last_poll = $1
       for (i = 1; i <= split($2, a, ","); i++) {
@@ -882,7 +949,7 @@ ALERTS_LOG="${REPORT_DIR}/alerts.tsv"
 STARTED_AT="$(date -u +%FT%TZ)"
 START_EPOCH="$(date +%s)"
 elapsed() {
-  echo "$(( $(date +%s) - START_EPOCH ))"
+  echo "$(($(date +%s) - START_EPOCH))"
 }
 
 log "Отчёт: ${REPORT_DIR}"
@@ -941,7 +1008,7 @@ apply_zone_drop() {
   # DROP_TIMEOUT в манифесте — плейсхолдер ${DROP_TIMEOUT}: подставляем
   # значение из --drop-timeout, иначе таймер снимет DROP через 600 с.
   DROP_TIMEOUT="${DROP_TIMEOUT}" envsubst "\${DROP_TIMEOUT}" \
-    < k8s/chaos/zone-isolate-daemonset.yaml |
+    <k8s/chaos/zone-isolate-daemonset.yaml |
     kubectl apply -f - >/dev/null ||
     die "не удалось применить k8s/chaos/zone-isolate-daemonset.yaml"
   # Метка включает nodeSelector: без неё DaemonSet никуда не встанет.
@@ -949,7 +1016,7 @@ apply_zone_drop() {
     kubectl label node "${node}" "${ZONE_ISOLATE_LABEL}=true" --overwrite >/dev/null ||
       die "не удалось пометить узел ${node}"
   done
-  deadline=$(( $(date +%s) + 120 ))
+  deadline=$(($(date +%s) + 120))
   while [[ $(date +%s) -lt ${deadline} ]]; do
     pods="$(kubectl -n "${ZONE_ISOLATE_NS}" get pods \
       -l app.kubernetes.io/name="${ZONE_ISOLATE_DS}" -o json 2>/dev/null |
@@ -975,11 +1042,11 @@ cleanup_zone_drop() {
 # В режимах drop и nlb-disable зона изолируется на заданное время, поэтому
 # общий таймаут ожидания должен быть заведомо больше.
 if [[ "${METHOD}" == "drop" && "${WAIT_TIMEOUT}" -le "${DROP_TIMEOUT}" ]]; then
-  WAIT_TIMEOUT=$(( DROP_TIMEOUT + 600 ))
+  WAIT_TIMEOUT=$((DROP_TIMEOUT + 600))
   log "WAIT_TIMEOUT поднят до ${WAIT_TIMEOUT} с: изоляция держится ${DROP_TIMEOUT} с"
 fi
 if [[ "${METHOD}" == "nlb-disable" && "${WAIT_TIMEOUT}" -le "${NLB_HOLD}" ]]; then
-  WAIT_TIMEOUT=$(( NLB_HOLD + 600 ))
+  WAIT_TIMEOUT=$((NLB_HOLD + 600))
   log "WAIT_TIMEOUT поднят до ${WAIT_TIMEOUT} с: зона выключена на ${NLB_HOLD} с"
 fi
 
@@ -1002,7 +1069,7 @@ if [[ "${METHOD}" == "stop" ]]; then
   failover_db_masters
 elif [[ "${METHOD}" == "nlb-disable" ]]; then
   nlb_disable_zone
-  nlb_deadline=$(( $(date +%s) + NLB_HOLD ))
+  nlb_deadline=$(($(date +%s) + NLB_HOLD))
 else
   log "Изолирую зону ${ZONE} через iptables DROP на ${DROP_TIMEOUT} с (узлы: ${zone_nodes[*]})"
   apply_zone_drop
@@ -1029,14 +1096,14 @@ if [[ "${METHOD}" == "stop" ]]; then
   t_db_failover="$(elapsed)"
 fi
 
-deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
+deadline=$(($(date +%s) + WAIT_TIMEOUT))
 while [[ $(date +%s) -lt ${deadline} ]]; do
   now="$(elapsed)"
 
   # nlb-disable: узлы и поды живы, поэтому «восстановления» нет — держим
   # зону выключенной NLB_HOLD секунд и возвращаем в балансировку.
   if [[ "${METHOD}" == "nlb-disable" && "${nlb_deadline}" -gt 0 &&
-        $(date +%s) -ge ${nlb_deadline} ]]; then
+    $(date +%s) -ge ${nlb_deadline} ]]; then
     nlb_enable_zone
     nlb_deadline=0
     t_node_ready="${t_node_ready:-${now}}"
@@ -1073,7 +1140,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_sentry_fail="${now}"
   fi
   if sentry_ok && [[ -z "${t_sentry_ok}" ]] &&
-     { [[ -n "${t_notready}" ]] || [[ "${METHOD}" == "nlb-disable" ]]; }; then
+    { [[ -n "${t_notready}" ]] || [[ "${METHOD}" == "nlb-disable" ]]; }; then
     t_sentry_ok="${now}"
   fi
 
@@ -1097,7 +1164,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   # в режиме drop до eviction поды зоны ещё Running, и без этой проверки
   # отчёт показывал восстановление раньше отказа.
   if [[ -n "${t_node_ready}" && "${zone_ready}" -ge 1 && -z "${t_pods_running}" ]] &&
-     node_pods_recovered; then
+    node_pods_recovered; then
     t_pods_running="${now}"
   fi
   alerts_poll
@@ -1105,7 +1172,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   # если имя сменилось, считаем зону восстановленной, когда в ней снова
   # столько же Ready-узлов, сколько было до отказа.
   if [[ -z "${t_node_ready}" && -n "${t_notready}" ]] &&
-     { [[ "${node_state}" == "True" ]] || [[ "${zone_ready}" -ge "${nodes_in_zone_before}" ]]; }; then
+    { [[ "${node_state}" == "True" ]] || [[ "${zone_ready}" -ge "${nodes_in_zone_before}" ]]; }; then
     t_node_ready="${now}"
     # Кто вернул узел: в stop это делает node group. Тот же instance id со
     # статусом RUNNING — ВМ запустили заново, пустой статус — пересоздали.
@@ -1125,7 +1192,7 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
   # «восстановилось через 30 с» вместо реального догона ISR.
   if [[ -n "${ur}" && "${ur}" -gt 0 ]]; then
     t_urfz_positive="${t_urfz_positive:-${now}}"
-    if (( ur > ur_peak )); then
+    if ((ur > ur_peak)); then
       ur_peak="${ur}"
     fi
   fi
@@ -1133,8 +1200,8 @@ while [[ $(date +%s) -lt ${deadline} ]]; do
     t_urfz_zero="${now}"
   fi
 
-  if [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -z "${t_sentry_fail}" ]] || \
-     [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -n "${t_sentry_ok}" ]]; then
+  if [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -z "${t_sentry_fail}" ]] ||
+    [[ -n "${t_node_ready}" && -n "${t_pods_running}" && -n "${t_sentry_ok}" ]]; then
     if [[ "${SENTRY_BASELINE_OK}" == true ]]; then
       log "Восстановление полное: узел Ready, поды зоны Running, Sentry отвечает"
     else
@@ -1179,7 +1246,7 @@ elif [[ "${RESTORE}" == true && -z "${t_node_ready}" ]]; then
       restore_action="${status}"
     fi
   fi
-  restore_deadline=$(( $(date +%s) + 600 ))
+  restore_deadline=$(($(date +%s) + 600))
   while [[ $(date +%s) -lt ${restore_deadline} ]]; do
     if [[ "$(zone_ready_nodes)" -ge 1 ]]; then
       t_node_ready="${t_node_ready:-$(elapsed)}"
@@ -1202,7 +1269,7 @@ fi
 # непережитый отказ. Ждём стабилизации с ограничением по времени.
 if [[ -n "${t_node_ready}" ]]; then
   log "Жду стабилизации данных: ClickHouse 3/3, Kafka UR=0 (до ${STABILIZE_TIMEOUT} с)"
-  stabilize_deadline=$(( $(date +%s) + STABILIZE_TIMEOUT ))
+  stabilize_deadline=$(($(date +%s) + STABILIZE_TIMEOUT))
   ch_now=""
   ur_now=""
   brokers_now=""

@@ -34,7 +34,7 @@ if [[ -z "${SENTRY_URL}" ]]; then
 fi
 SENTRY_URL="${SENTRY_URL%/}"
 
-if ! [[ "${COUNT}" =~ ^[0-9]+$ ]] || (( COUNT < 1 )); then
+if ! [[ "${COUNT}" =~ ^[0-9]+$ ]] || ((COUNT < 1)); then
   echo "ERROR: количество проектов должно быть целым числом >= 1" >&2
   exit 2
 fi
@@ -46,16 +46,19 @@ if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
     [[ -n "${SENTRY_AUTH_TOKEN}" ]] && break
   done
 fi
-[[ -n "${SENTRY_AUTH_TOKEN:-}" ]] \
-  || { echo "ERROR: нет токена: задайте SENTRY_AUTH_TOKEN" >&2; exit 1; }
+[[ -n "${SENTRY_AUTH_TOKEN:-}" ]] ||
+  {
+    echo "ERROR: нет токена: задайте SENTRY_AUTH_TOKEN" >&2
+    exit 1
+  }
 
 auth=(-H "Authorization: Bearer ${SENTRY_AUTH_TOKEN}" -H "Content-Type: application/json")
 
 ensure_project() {
   local slug="$1"
   if curl -sfS "${auth[@]}" \
-    "${SENTRY_URL}/api/0/teams/${SENTRY_ORG}/${SENTRY_TEAM}/projects/" \
-    | jq -e --arg slug "$slug" '.[] | select(.slug == $slug)' >/dev/null; then
+    "${SENTRY_URL}/api/0/teams/${SENTRY_ORG}/${SENTRY_TEAM}/projects/" |
+    jq -e --arg slug "$slug" '.[] | select(.slug == $slug)' >/dev/null; then
     return
   fi
   curl -sfS "${auth[@]}" -X POST \
@@ -67,15 +70,18 @@ ensure_project() {
 ensure_dsn() {
   local slug="$1" dsn
   dsn="$(curl -sfS "${auth[@]}" \
-    "${SENTRY_URL}/api/0/projects/${SENTRY_ORG}/${slug}/keys/" \
-    | jq -r 'first(.[]?.dsn.public // empty)')"
+    "${SENTRY_URL}/api/0/projects/${SENTRY_ORG}/${slug}/keys/" |
+    jq -r 'first(.[]?.dsn.public // empty)')"
   if [[ -z "${dsn}" ]]; then
     dsn="$(curl -sfS "${auth[@]}" -X POST \
       "${SENTRY_URL}/api/0/projects/${SENTRY_ORG}/${slug}/keys/" \
       -d '{"name":"auto-generated"}' | jq -r '.dsn.public')"
   fi
-  [[ -n "${dsn}" && "${dsn}" != "null" ]] \
-    || { echo "ERROR: не удалось получить DSN проекта ${slug}" >&2; exit 1; }
+  [[ -n "${dsn}" && "${dsn}" != "null" ]] ||
+    {
+      echo "ERROR: не удалось получить DSN проекта ${slug}" >&2
+      exit 1
+    }
   printf '%s\n' "${dsn}"
 }
 

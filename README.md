@@ -640,7 +640,7 @@ kubectl apply -f k8s/vmscrape-clickhouse-operator.yaml
 kubectl -n vmks get vmservicescrape clickhouse-operator
 ```
 
-Дашборд оператора: [Altinity_ClickHouse_Operator_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/main/grafana-dashboard/Altinity_ClickHouse_Operator_dashboard.json) (`Dashboards → New → Import`, datasource — Prometheus/VictoriaMetrics). Проверка, что метрики ClickHouse доходят:
+Дашборд оператора: [Altinity_ClickHouse_Operator_dashboard.json](https://github.com/Altinity/clickhouse-operator/blob/master/grafana-dashboard/Altinity_ClickHouse_Operator_dashboard.json) (`Dashboards → New → Import`, datasource — Prometheus/VictoriaMetrics). Проверка, что метрики ClickHouse доходят:
 
 ```bash
 LB_IP=$(terraform -chdir=terraform output -raw ingress_public_ip)

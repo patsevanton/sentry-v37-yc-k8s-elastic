@@ -23,24 +23,36 @@ KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 EXPECTED_RF="${EXPECTED_RF:-3}"
 MIN_ISR="${MIN_ISR:-2}"
 
-need() { command -v "$1" >/dev/null 2>&1 || { echo "ERROR: не найдена утилита $1" >&2; exit 1; }; }
+need() { command -v "$1" >/dev/null 2>&1 || {
+  echo "ERROR: не найдена утилита $1" >&2
+  exit 1
+}; }
 need kubectl
 need awk
 need jq
 
 pod="$(kubectl -n "${KAFKA_NAMESPACE}" get pods -l app.kubernetes.io/name=kafka-exporter \
   --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-[[ -n "${pod}" ]] || { echo "ERROR: нет Running-пода kafka-exporter в namespace ${KAFKA_NAMESPACE}" >&2; exit 1; }
+[[ -n "${pod}" ]] || {
+  echo "ERROR: нет Running-пода kafka-exporter в namespace ${KAFKA_NAMESPACE}" >&2
+  exit 1
+}
 
 # Порт берём из спецификации пода: у Kafka Exporter он называется
 # `tcp-prometheus`, и это не тот 9404, на котором JMX Exporter брокера отдаёт
 # kafka_* метрики — RF и ISR публикует именно Kafka Exporter.
 port="$(kubectl -n "${KAFKA_NAMESPACE}" get pod "${pod}" -o json 2>/dev/null |
   jq -r '[.spec.containers[].ports[]? | select(.name == "tcp-prometheus") | .containerPort][0] // empty')"
-[[ -n "${port}" ]] || { echo "ERROR: у ${pod} нет порта tcp-prometheus" >&2; exit 1; }
+[[ -n "${port}" ]] || {
+  echo "ERROR: у ${pod} нет порта tcp-prometheus" >&2
+  exit 1
+}
 
 metrics="$(kubectl get --raw "/api/v1/namespaces/${KAFKA_NAMESPACE}/pods/${pod}:${port}/proxy/metrics" 2>/dev/null || true)"
-[[ -n "${metrics}" ]] || { echo "ERROR: метрики Kafka Exporter недоступны на ${pod}:${port}" >&2; exit 1; }
+[[ -n "${metrics}" ]] || {
+  echo "ERROR: метрики Kafka Exporter недоступны на ${pod}:${port}" >&2
+  exit 1
+}
 
 # topic -> минимальный RF и минимальный ISR по партициям.
 tmp="$(mktemp)"
@@ -61,9 +73,18 @@ bad=0
 printf '%-48s %3s %3s %s\n' "Топик" "RF" "ISR" "Under-replicated партиций"
 while read -r topic rf isr ur; do
   status=""
-  [[ "${rf}" -lt "${EXPECTED_RF}" ]] && { status="RF<${EXPECTED_RF}"; bad=1; }
-  [[ "${isr}" -lt "${MIN_ISR}" ]] && { status="${status:+${status}, }ISR<${MIN_ISR}"; bad=1; }
-  [[ "${ur}" -gt 0 ]] && { status="${status:+${status}, }UR=${ur}"; bad=1; }
+  [[ "${rf}" -lt "${EXPECTED_RF}" ]] && {
+    status="RF<${EXPECTED_RF}"
+    bad=1
+  }
+  [[ "${isr}" -lt "${MIN_ISR}" ]] && {
+    status="${status:+${status}, }ISR<${MIN_ISR}"
+    bad=1
+  }
+  [[ "${ur}" -gt 0 ]] && {
+    status="${status:+${status}, }UR=${ur}"
+    bad=1
+  }
   printf '%-48s %3d %3d %d %s\n' "${topic}" "${rf}" "${isr}" "${ur}" "${status:+<- ${status}}"
 done < <(sort "${tmp}")
 

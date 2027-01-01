@@ -137,7 +137,7 @@ new_panels = []
 new_panels.append(
     make_stat(
         "Active controllers",
-        "sum(kafka_controller_KafkaController_ActiveControllerCount{resource_id=~\"$cluster\",host=~\"$host\"})",
+        'sum(kafka_controller_KafkaController_ActiveControllerCount{resource_id=~"$cluster",host=~"$host"})',
         {"h": 5, "w": 6, "x": 6, "y": 29},
         [{"color": "red", "value": None}, {"color": "green", "value": 1}],
         legend="active",
@@ -147,7 +147,7 @@ new_panels.append(
 new_panels.append(
     make_stat(
         "Reassigning partitions",
-        "sum(kafka_server_ReplicaManager_ReassigningPartitions{resource_id=~\"$cluster\",host=~\"$host\"})",
+        'sum(kafka_server_ReplicaManager_ReassigningPartitions{resource_id=~"$cluster",host=~"$host"})',
         {"h": 5, "w": 6, "x": 18, "y": 29},
         [
             {"color": "green", "value": None},
@@ -164,11 +164,11 @@ new_panels.append(
         "Partitions & Leaders",
         [
             {
-                "expr": "sum by (host) (kafka_server_ReplicaManager_PartitionCount{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'sum by (host) (kafka_server_ReplicaManager_PartitionCount{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} partitions",
             },
             {
-                "expr": "sum by (host) (kafka_server_ReplicaManager_LeaderCount{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'sum by (host) (kafka_server_ReplicaManager_LeaderCount{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} leaders",
             },
         ],
@@ -182,7 +182,7 @@ new_panels.append(
         "Request rate by type",
         [
             {
-                "expr": "sum by (request) (rate(kafka_network_RequestMetrics_Requests{resource_id=~\"$cluster\",host=~\"$host\",request=~\"$request\"}[5m]))",
+                "expr": 'sum by (request) (rate(kafka_network_RequestMetrics_Requests{resource_id=~"$cluster",host=~"$host",request=~"$request"}[5m]))',
                 "legendFormat": "{{request}}",
             }
         ],
@@ -196,7 +196,7 @@ new_panels.append(
         "Request errors by type",
         [
             {
-                "expr": "sum by (request) (rate(kafka_network_RequestMetrics_Errors{resource_id=~\"$cluster\",host=~\"$host\",request=~\"$request\"}[5m]))",
+                "expr": 'sum by (request) (rate(kafka_network_RequestMetrics_Errors{resource_id=~"$cluster",host=~"$host",request=~"$request"}[5m]))',
                 "legendFormat": "{{request}}",
             }
         ],
@@ -211,19 +211,19 @@ new_panels.append(
         "CPU breakdown %",
         [
             {
-                "expr": "avg by (host) (100 - cpu_idle{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'avg by (host) (100 - cpu_idle{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} used",
             },
             {
-                "expr": "avg by (host) (cpu_iowait{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'avg by (host) (cpu_iowait{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} iowait",
             },
             {
-                "expr": "avg by (host) (cpu_system{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'avg by (host) (cpu_system{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} system",
             },
             {
-                "expr": "avg by (host) (cpu_user{resource_id=~\"$cluster\",host=~\"$host\"})",
+                "expr": 'avg by (host) (cpu_user{resource_id=~"$cluster",host=~"$host"})',
                 "legendFormat": "{{host}} user",
             },
         ],
@@ -237,11 +237,11 @@ new_panels.append(
         "Produce / Fetch latency p99",
         [
             {
-                "expr": "max by (host) (kafka_network_RequestMetrics_TotalTimeMs{resource_id=~\"$cluster\",host=~\"$host\",request=\"Produce\",quantile=\"0.99\"})",
+                "expr": 'max by (host) (kafka_network_RequestMetrics_TotalTimeMs{resource_id=~"$cluster",host=~"$host",request="Produce",quantile="0.99"})',
                 "legendFormat": "Produce",
             },
             {
-                "expr": "max by (host) (kafka_network_RequestMetrics_TotalTimeMs{resource_id=~\"$cluster\",host=~\"$host\",request=\"Fetch\",quantile=\"0.99\"})",
+                "expr": 'max by (host) (kafka_network_RequestMetrics_TotalTimeMs{resource_id=~"$cluster",host=~"$host",request="Fetch",quantile="0.99"})',
                 "legendFormat": "Fetch",
             },
         ],

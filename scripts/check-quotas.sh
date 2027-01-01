@@ -32,8 +32,14 @@
 set -euo pipefail
 
 FOLDER_ID="${YC_FOLDER_ID:-$(yc config get folder-id 2>/dev/null || true)}"
-[[ -n "${FOLDER_ID}" ]] || { echo "ERROR: не задан YC_FOLDER_ID и нет folder-id в yc config" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "ERROR: не найден jq" >&2; exit 1; }
+[[ -n "${FOLDER_ID}" ]] || {
+  echo "ERROR: не задан YC_FOLDER_ID и нет folder-id в yc config" >&2
+  exit 1
+}
+command -v jq >/dev/null 2>&1 || {
+  echo "ERROR: не найден jq" >&2
+  exit 1
+}
 
 # Требования стенда. vCPU и GiB — целые, байты считаются из GiB.
 MDB_CPU_NEED=24
@@ -41,7 +47,7 @@ MDB_MEMORY_GIB_NEED=96
 MDB_SSD_GIB_NEED=192
 MDB_CLUSTERS_NEED=2
 
-declare -A ZONE_NODES=([ru-central1-a]=4 [ru-central1-d]=4 [ru-central1-f]=2)
+declare -A ZONE_NODES=([ru - central1 - a]=4 [ru - central1 - d]=4 [ru - central1 - f]=2)
 NODE_VCPU=16
 NODE_MEMORY_GIB=64
 NODE_BOOT_GIB=50
@@ -52,7 +58,10 @@ NODE_BOOT_GIB=50
 ZONE_VOLUMES_GIB=175
 
 CLOUD_ID="$(yc resource-manager folder get "${FOLDER_ID}" --format json 2>/dev/null | jq -r '.cloud_id // empty')"
-[[ -n "${CLOUD_ID}" ]] || { echo "ERROR: не удалось определить cloud_id для папки ${FOLDER_ID}" >&2; exit 1; }
+[[ -n "${CLOUD_ID}" ]] || {
+  echo "ERROR: не удалось определить cloud_id для папки ${FOLDER_ID}" >&2
+  exit 1
+}
 
 limits_json() {
   yc quota-manager quota-limit list --resource-id "${CLOUD_ID}" \
@@ -76,7 +85,7 @@ check() { # check <service> <quota_id> <need> <unit>
     return
   fi
   local status="ok"
-  if (( free < need )); then
+  if ((free < need)); then
     status="КОРОТКО"
     failures+=("${quota}: свободно ${free}, нужно ${need} ${unit}")
   fi

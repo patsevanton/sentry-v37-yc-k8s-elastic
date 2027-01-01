@@ -1,6 +1,6 @@
-# Локальные хуки: yamllint, ruff, shellcheck, tflint, terraform, hadolint,
-# actionlint и gitleaks уже стоят на машине, поэтому версии не дублируются
-# в pre-commit.
+# Локальные хуки: yamllint, ruff, shfmt, shellcheck, tflint, terraform, hadolint,
+# actionlint, gitleaks и lychee уже стоят на машине, поэтому версии не
+# дублируются в pre-commit.
 #
 # Установка:
 #   pre-commit install
@@ -11,6 +11,9 @@
 #
 # Проверка манифестов k8s/ и demo/ (нужны kubeconform, yamllint, envsubst и сеть):
 #   pre-commit run --hook-stage manual validate-manifests
+#
+# Проверка ссылок в README и docs (нужна сеть):
+#   pre-commit run --hook-stage manual lychee
 minimum_pre_commit_version: "3.0.0"
 default_install_hook_types: [pre-commit, commit-msg]
 
@@ -24,10 +27,16 @@ repos:
       - id: check-merge-conflict
       - id: check-yaml
         args: [--allow-multiple-documents]
+      - id: check-json
+      - id: check-xml
       - id: detect-private-key
       - id: end-of-file-fixer
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
+      - id: check-shebang-scripts-are-executable
+      - id: check-executables-have-shebangs
+      - id: no-commit-to-branch
+        args: [--branch, main]
 
   - repo: local
     hooks:
@@ -66,6 +75,19 @@ repos:
         entry: ruff check
         language: system
         files: ^(scripts/[^/]+\.py|demo/demo-python/app\.py)$
+
+      - id: ruff-format
+        name: ruff format --check
+        entry: ruff format --check
+        language: system
+        files: ^(scripts/[^/]+\.py|demo/demo-python/app\.py)$
+
+      - id: shfmt
+        name: shfmt
+        entry: shfmt -i 2 -ci -d
+        language: system
+        files: ^scripts/.*\.sh$
+        types: [shell]
 
       - id: shellcheck
         name: shellcheck
@@ -108,4 +130,12 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        stages: [manual]
+
+      # Внешние ссылки в документации: нужна сеть, поэтому только вручную.
+      - id: lychee
+        name: lychee (ссылки в Markdown, вручную)
+        entry: lychee --no-progress
+        language: system
+        files: ^(README|AGENTS|TODO|memcached-config-summary)\.md$|^(docs|dashboard)/.*\.md$
         stages: [manual]

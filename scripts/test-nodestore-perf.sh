@@ -87,28 +87,95 @@ need() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --rps) RPS="${2:-}"; shift 2 ;;
-    --duration) DURATION="${2:-}"; shift 2 ;;
-    --warmup) WARMUP="${2:-}"; shift 2 ;;
-    --settle) SETTLE="${2:-}"; shift 2 ;;
-    --workers) WORKERS="${2:-}"; shift 2 ;;
-    --event-bytes) EVENT_BYTES="${2:-}"; shift 2 ;;
-    --shards) SHARDS="${2:-}"; shift 2 ;;
-    --ramp) RAMP="${2:-}"; shift 2 ;;
-    --transaction-ratio) TRANSACTION_RATIO="${2:-}"; shift 2 ;;
-    --s3-objects) S3_OBJECTS="${2:-}"; shift 2 ;;
-    --s3-concurrency) S3_CONCURRENCY="${2:-}"; shift 2 ;;
-    --dsn) DSN="${2:-}"; shift 2 ;;
-    --dsns) DSNS="${2:-}"; shift 2 ;;
-    --projects) PROJECTS="${2:-}"; shift 2 ;;
-    --note) NOTE="${2:-}"; shift 2 ;;
-    --skip-s3bench) RUN_S3BENCH=false; shift ;;
-    --no-bucket-stat) STAT_BUCKET=false; shift ;;
-    --artifacts-dir) ARTIFACTS_ROOT="${2:-}"; shift 2 ;;
-    --keep) KEEP=true; shift ;;
-    --yes) ASSUME_YES=true; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "ERROR: неизвестный аргумент: $1" >&2; usage >&2; exit 2 ;;
+    --rps)
+      RPS="${2:-}"
+      shift 2
+      ;;
+    --duration)
+      DURATION="${2:-}"
+      shift 2
+      ;;
+    --warmup)
+      WARMUP="${2:-}"
+      shift 2
+      ;;
+    --settle)
+      SETTLE="${2:-}"
+      shift 2
+      ;;
+    --workers)
+      WORKERS="${2:-}"
+      shift 2
+      ;;
+    --event-bytes)
+      EVENT_BYTES="${2:-}"
+      shift 2
+      ;;
+    --shards)
+      SHARDS="${2:-}"
+      shift 2
+      ;;
+    --ramp)
+      RAMP="${2:-}"
+      shift 2
+      ;;
+    --transaction-ratio)
+      TRANSACTION_RATIO="${2:-}"
+      shift 2
+      ;;
+    --s3-objects)
+      S3_OBJECTS="${2:-}"
+      shift 2
+      ;;
+    --s3-concurrency)
+      S3_CONCURRENCY="${2:-}"
+      shift 2
+      ;;
+    --dsn)
+      DSN="${2:-}"
+      shift 2
+      ;;
+    --dsns)
+      DSNS="${2:-}"
+      shift 2
+      ;;
+    --projects)
+      PROJECTS="${2:-}"
+      shift 2
+      ;;
+    --note)
+      NOTE="${2:-}"
+      shift 2
+      ;;
+    --skip-s3bench)
+      RUN_S3BENCH=false
+      shift
+      ;;
+    --no-bucket-stat)
+      STAT_BUCKET=false
+      shift
+      ;;
+    --artifacts-dir)
+      ARTIFACTS_ROOT="${2:-}"
+      shift 2
+      ;;
+    --keep)
+      KEEP=true
+      shift
+      ;;
+    --yes)
+      ASSUME_YES=true
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: неизвестный аргумент: $1" >&2
+      usage >&2
+      exit 2
+      ;;
   esac
 done
 
@@ -121,17 +188,17 @@ need base64
 [[ "$DURATION" =~ ^[0-9]+$ ]] || die "--duration должен быть целым числом"
 [[ "$WARMUP" =~ ^[0-9]+$ ]] || die "--warmup должен быть целым числом"
 [[ "$SETTLE" =~ ^[0-9]+$ ]] || die "--settle должен быть целым числом"
-if ! [[ "$SHARDS" =~ ^[0-9]+$ ]] || (( SHARDS < 1 || SHARDS > 32 )); then
+if ! [[ "$SHARDS" =~ ^[0-9]+$ ]] || ((SHARDS < 1 || SHARDS > 32)); then
   die "--shards должен быть целым числом от 1 до 32"
 fi
 [[ "$RAMP" =~ ^[0-9]+$ ]] || die "--ramp должен быть целым числом секунд"
-[[ "$TRANSACTION_RATIO" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] \
-  || die "--transaction-ratio должен быть числом от 0 до 1"
+[[ "$TRANSACTION_RATIO" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] ||
+  die "--transaction-ratio должен быть числом от 0 до 1"
 
-kubectl cluster-info >/dev/null 2>&1 \
-  || die "kubectl не видит кластер (проверьте KUBECONFIG и доступность мастера)"
-kubectl -n "$NAMESPACE" get deployment sentry-web >/dev/null 2>&1 \
-  || die "в namespace $NAMESPACE нет deployment/sentry-web"
+kubectl cluster-info >/dev/null 2>&1 ||
+  die "kubectl не видит кластер (проверьте KUBECONFIG и доступность мастера)"
+kubectl -n "$NAMESPACE" get deployment sentry-web >/dev/null 2>&1 ||
+  die "в namespace $NAMESPACE нет deployment/sentry-web"
 
 conf="$(kubectl -n "$NAMESPACE" get configmap sentry-sentry \
   -o jsonpath='{.data.sentry\.conf\.py}' 2>/dev/null || true)"
@@ -153,23 +220,23 @@ if [[ -z "$S3_ACCESS_KEY_ID" || -z "$S3_SECRET_ACCESS_KEY" ]]; then
   S3_SECRET_ACCESS_KEY="$(kubectl -n "$NAMESPACE" get secret sentry-sentry-env \
     -o jsonpath='{.data.NODESTORE_S3_SECRET_ACCESS_KEY}' 2>/dev/null | base64 -d || true)"
 fi
-[[ -n "$S3_ACCESS_KEY_ID" && -n "$S3_SECRET_ACCESS_KEY" ]] \
-  || die "нет ключей nodestore S3: задайте S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY
+[[ -n "$S3_ACCESS_KEY_ID" && -n "$S3_SECRET_ACCESS_KEY" ]] ||
+  die "нет ключей nodestore S3: задайте S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY
 или проверьте Secret sentry-sentry-env (ключи рендерит чарт из values)."
 
 # Несколько проектов: один DSN — одна партиция `events`, поэтому для
 # серьёзных профилей нужен список DSN. `--projects N` создаёт perf-1..perf-N
 # и берёт их DSN автоматически.
 if [[ -z "$DSNS" && "$PROJECTS" -gt 0 ]]; then
-  [[ "$PROJECTS" =~ ^[0-9]+$ && "$PROJECTS" -ge 1 ]] \
-    || die "--projects должен быть целым числом >= 1"
+  [[ "$PROJECTS" =~ ^[0-9]+$ && "$PROJECTS" -ge 1 ]] ||
+    die "--projects должен быть целым числом >= 1"
   SENTRY_URL_IN="${SENTRY_URL:-$(terraform -chdir=terraform output -raw sentry_url 2>/dev/null || true)}"
   [[ -n "$SENTRY_URL_IN" ]] || die "--projects требует SENTRY_URL (или terraform -chdir=terraform output sentry_url)"
   # DSN берём прямо из stdout, без промежуточного файла: раньше он писался
   # в /tmp/opencode/perf-dsns.txt, а такого каталога на машине может не быть.
   DSNS="$(SENTRY_URL="${SENTRY_URL_IN%/}" \
-    bash scripts/bootstrap-perf-projects.sh "$PROJECTS" | paste -sd,)" \
-    || die "не удалось создать perf-проекты"
+    bash scripts/bootstrap-perf-projects.sh "$PROJECTS" | paste -sd,)" ||
+    die "не удалось создать perf-проекты"
   [[ -n "$DSNS" ]] || die "bootstrap-perf-projects.sh не вернул DSN"
 fi
 
@@ -177,8 +244,8 @@ if [[ -z "$DSNS" && -z "$DSN" ]]; then
   DSN="$(kubectl -n demo-python get secret sentry-dsn-python \
     -o jsonpath='{.data.dsn}' 2>/dev/null | base64 -d || true)"
 fi
-[[ -n "$DSNS" || -n "$DSN" ]] \
-  || die "нет DSN: задайте --dsn/--dsns, --projects или разверните демо-клиенты (./scripts/deploy-demo.sh)"
+[[ -n "$DSNS" || -n "$DSN" ]] ||
+  die "нет DSN: задайте --dsn/--dsns, --projects или разверните демо-клиенты (./scripts/deploy-demo.sh)"
 
 if [[ "$ASSUME_YES" != true ]]; then
   echo "Будет создана нагрузка ${RPS} событий/с на ${DURATION} с (${SHARDS} шард(ов) по ${WORKERS} threads, ${EVENT_BYTES} байт на событие)."
@@ -235,8 +302,8 @@ lag() {
     return 1
   fi
   curl -sfG "${api}" \
-    --data-urlencode 'query=sum(kafka_consumergroup_lag{consumergroup="ingest-consumer",topic="ingest-events"})' \
-    | jq -r '.data.result[0].value[1] // empty'
+    --data-urlencode 'query=sum(kafka_consumergroup_lag{consumergroup="ingest-consumer",topic="ingest-events"})' |
+    jq -r '.data.result[0].value[1] // empty'
   kill "$pf_pid" >/dev/null 2>&1 || true
 }
 
@@ -257,16 +324,16 @@ report_json() {
 # Рестарты контейнеров и поды вне Running: на высоком RPS важны не только
 # 429 и лаг, но и незаметные OOMKilled/перезапуски консьюмеров, relay и snuba.
 pod_restarts() {
-  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null \
-    | jq -r '.items[] | .metadata.name as $p
+  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null |
+    jq -r '.items[] | .metadata.name as $p
         | .status.containerStatuses[]?
         | select((.restartCount // 0) > 0)
         | "\($p):\(.name)=\(.restartCount)"' 2>/dev/null || true
 }
 
 pods_not_running() {
-  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null \
-    | jq -r '[.items[] | select(.status.phase != "Running" and .status.phase != "Succeeded")] | length' 2>/dev/null || echo 0
+  kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null |
+    jq -r '[.items[] | select(.status.phase != "Running" and .status.phase != "Succeeded")] | length' 2>/dev/null || echo 0
 }
 
 # Рестарты именно за прогон: restartCount в поде накопительный, и без вычитания
