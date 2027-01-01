@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1240" height="720" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="40" y="250" width="360" height="290" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="440" y="250" width="360" height="290" rx="14" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="840" y="250" width="360" height="290" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.5" stroke-dasharray="7,4"/>
+  </g>
+  <g id="nodes">
+    <rect x="480" y="100" width="280" height="70" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+    <rect x="80" y="330" width="280" height="70" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="80" y="450" width="280" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="480" y="330" width="280" height="70" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="480" y="450" width="280" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="880" y="330" width="280" height="70" rx="8" fill="#718096" stroke="#4A5568" stroke-width="2"/>
+    <rect x="880" y="450" width="280" height="60" rx="8" fill="#FED7D7" stroke="#C53030" stroke-width="2"/>
+    <rect x="80" y="620" width="200" height="60" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="340" y="620" width="200" height="60" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="600" y="620" width="200" height="60" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="900" y="620" width="260" height="60" rx="8" fill="#4A5568" stroke="#2D3748" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="620" y="38" text-anchor="middle" font-size="20" font-weight="bold">externalTrafficPolicy: Local и health check NLB</text>
+    <text x="620" y="66" text-anchor="middle" font-size="13">NLB проверяет узел, а не наличие endpoint: без Local kube-proxy отвечает даже там, где Traefik нет</text>
+    <text x="620" y="129" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">Yandex NLB</text>
+    <text x="620" y="153" text-anchor="middle" font-size="12" fill="#FFFFFF">интервал 2 с · таймаут 1 с · unhealthy 3</text>
+    <text x="60" y="285" font-size="14" font-weight="bold" fill="#2B6CB0">ru-central1-a</text>
+    <text x="460" y="285" font-size="14" font-weight="bold" fill="#276749">ru-central1-d</text>
+    <text x="860" y="285" font-size="14" font-weight="bold" fill="#C46A2F">ru-central1-f</text>
+    <text x="220" y="359" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Узел A</text>
+    <text x="220" y="383" text-anchor="middle" font-size="12" fill="#FFFFFF">под Traefik · local endpoint</text>
+    <text x="220" y="477" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">В балансировке</text>
+    <text x="220" y="498" text-anchor="middle" font-size="12" fill="#FFFFFF">трафик остаётся в зоне</text>
+    <text x="620" y="359" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Узел D</text>
+    <text x="620" y="383" text-anchor="middle" font-size="12" fill="#FFFFFF">под Traefik · local endpoint</text>
+    <text x="620" y="477" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">В балансировке</text>
+    <text x="620" y="498" text-anchor="middle" font-size="12" fill="#FFFFFF">трафик остаётся в зоне</text>
+    <text x="1020" y="359" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Узел F</text>
+    <text x="1020" y="383" text-anchor="middle" font-size="12" fill="#FFFFFF">пода Traefik нет</text>
+    <text x="1020" y="477" text-anchor="middle" font-size="14" font-weight="bold" fill="#9B2C2C">Исключён из балансировки</text>
+    <text x="1020" y="498" text-anchor="middle" font-size="12" fill="#9B2C2C">нет local endpoint</text>
+    <text x="60" y="580" font-size="13" font-weight="bold" fill="#4A5568">Отказ узла: 2 × 3 = 6 с до исключения</text>
+    <text x="1160" y="580" text-anchor="end" font-size="12" fill="#4A5568">плюс задержка применения в балансировщике</text>
+    <text x="180" y="647" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Проверка 1</text>
+    <text x="180" y="668" text-anchor="middle" font-size="12" fill="#FFFFFF">2 с · unhealthy</text>
+    <text x="440" y="647" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Проверка 2</text>
+    <text x="440" y="668" text-anchor="middle" font-size="12" fill="#FFFFFF">4 с · unhealthy</text>
+    <text x="700" y="647" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Проверка 3</text>
+    <text x="700" y="668" text-anchor="middle" font-size="12" fill="#FFFFFF">6 с · unhealthy</text>
+    <text x="1030" y="647" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Узел исключён</text>
+    <text x="1030" y="668" text-anchor="middle" font-size="12" fill="#FFFFFF">и применение в NLB</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M 620 170 L 620 210 L 220 210 L 220 330" marker-end="url(#arrowhead)"/>
+    <path d="M 620 170 L 620 330" marker-end="url(#arrowhead)"/>
+    <path d="M 620 170 L 620 210 L 1020 210 L 1020 330" marker-end="url(#arrowhead)"/>
+    <path d="M 280 650 L 340 650" marker-end="url(#arrowhead)"/>
+    <path d="M 540 650 L 600 650" marker-end="url(#arrowhead)"/>
+    <path d="M 800 650 L 900 650" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>
