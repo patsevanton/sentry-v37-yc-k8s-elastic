@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680">
+  <defs/>
+  <g id="background"><rect x="0" y="0" width="1200" height="680" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="50" y="140" width="340" height="360" rx="12" fill="#F7FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="430" y="140" width="340" height="360" rx="12" fill="#F7FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="810" y="140" width="340" height="360" rx="12" fill="#F7FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  </g>
+  <g id="nodes">
+    <rect x="115" y="250" width="240" height="38" rx="4" fill="#3182CE"/>
+    <rect x="115" y="350" width="228" height="38" rx="4" fill="#E8854A"/>
+    <rect x="495" y="250" width="211" height="38" rx="4" fill="#3182CE"/>
+    <rect x="495" y="350" width="240" height="38" rx="4" fill="#E8854A"/>
+    <rect x="875" y="250" width="2" height="38" rx="1" fill="#3182CE"/>
+    <rect x="875" y="350" width="240" height="38" rx="4" fill="#E8854A"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="600" y="36" text-anchor="middle" font-size="20" font-weight="bold">Приём событий во время отказа зоны, 31.12.2026</text>
+    <text x="600" y="64" text-anchor="middle" font-size="13">События отправлялись через публичный sentry.&lt;IP&gt;.sslip.io; результат считает SDK-проба</text>
+    <rect x="385" y="88" width="20" height="14" fill="#3182CE"/>
+    <text x="415" y="100" font-size="13">stop, зона D</text>
+    <rect x="665" y="88" width="20" height="14" fill="#E8854A"/>
+    <text x="695" y="100" font-size="13">drop, зона F</text>
+    <text x="220" y="180" text-anchor="middle" font-size="15" font-weight="bold">Принятый темп</text>
+    <text x="220" y="203" text-anchor="middle" font-size="12">событий/с</text>
+    <text x="600" y="180" text-anchor="middle" font-size="15" font-weight="bold">p99 capture_event</text>
+    <text x="600" y="203" text-anchor="middle" font-size="12">миллисекунды</text>
+    <text x="980" y="180" text-anchor="middle" font-size="15" font-weight="bold">Ошибки отправки</text>
+    <text x="980" y="203" text-anchor="middle" font-size="12">число ответов, не 2xx/429</text>
+    <text x="115" y="238" font-size="12">stop D</text>
+    <text x="115" y="338" font-size="12">drop F</text>
+    <text x="495" y="238" font-size="12">stop D</text>
+    <text x="495" y="338" font-size="12">drop F</text>
+    <text x="875" y="238" font-size="12">stop D</text>
+    <text x="875" y="338" font-size="12">drop F</text>
+    <text x="365" y="275" text-anchor="end" font-size="14" font-weight="bold">1.00</text>
+    <text x="353" y="375" text-anchor="end" font-size="14" font-weight="bold">0.95</text>
+    <text x="716" y="275" text-anchor="end" font-size="14" font-weight="bold">88 мс</text>
+    <text x="745" y="375" text-anchor="end" font-size="14" font-weight="bold">100 мс</text>
+    <text x="887" y="275" font-size="14" font-weight="bold">0</text>
+    <text x="1125" y="375" text-anchor="end" font-size="14" font-weight="bold">4 · 0.54 %</text>
+    <text x="600" y="530" text-anchor="middle" font-size="12">drop: ServiceDown с 298 с; under-replicated partitions 1 → 302 → 0 к 804 с</text>
+    <text x="600" y="558" text-anchor="middle" font-size="12">stop: 0 ошибок, p99 88 мс; failover управляемых БД не потребовался</text>
+    <text x="600" y="610" text-anchor="middle" font-size="13" font-weight="bold">Это проверка отказа, а не замер ёмкости: темп пробы около 1 события/с</text>
+    <text x="600" y="640" text-anchor="middle" font-size="12">Ёмкость, latency S3 и выбор кодека — отдельные прогоны: issue #64 и #66</text>
+  </g>
+  <g id="connections"/>
+</svg>

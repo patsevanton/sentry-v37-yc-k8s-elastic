@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 800" width="1320" height="800">
+  <defs/>
+  <g id="background"><rect x="0" y="0" width="1320" height="800" fill="#FFFFFF"/></g>
+  <g id="containers"/>
+  <g id="nodes">
+    <rect x="280" y="140" width="80" height="22" rx="3" fill="#3182CE"/>
+    <rect x="280" y="192" width="107" height="22" rx="3" fill="#E8854A"/>
+    <rect x="280" y="270" width="211" height="22" rx="3" fill="#3182CE"/>
+    <rect x="280" y="322" width="730" height="22" rx="3" fill="#E8854A"/>
+    <rect x="280" y="400" width="256" height="22" rx="3" fill="#3182CE"/>
+    <rect x="280" y="452" width="750" height="22" rx="3" fill="#E8854A"/>
+    <rect x="280" y="530" width="274" height="22" rx="3" fill="#3182CE"/>
+    <rect x="280" y="582" width="884" height="22" rx="3" fill="#E8854A"/>
+    <rect x="280" y="660" width="339" height="22" rx="3" fill="#3182CE"/>
+    <rect x="280" y="712" width="953" height="22" rx="3" fill="#E8854A"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="660" y="36" text-anchor="middle" font-size="20" font-weight="bold">Восстановление после отказа зоны, 31.12.2026</text>
+    <text x="660" y="64" text-anchor="middle" font-size="13">Секунды от включения отказа · стенд A/D/F · Sentry 37.1.1 · Kafka 4.4.0</text>
+    <rect x="350" y="88" width="22" height="14" fill="#3182CE"/>
+    <text x="382" y="100" font-size="13">stop, зона D</text>
+    <rect x="690" y="88" width="22" height="14" fill="#E8854A"/>
+    <text x="722" y="100" font-size="13">drop, зона F, изоляция 600 с</text>
+    <text x="260" y="157" text-anchor="end" font-size="13" font-weight="bold">Узел NotReady</text>
+    <text x="368" y="157" font-size="12">73 с</text>
+    <text x="395" y="209" font-size="12">97 с</text>
+    <text x="260" y="287" text-anchor="end" font-size="13" font-weight="bold">Возврат узла</text>
+    <text x="499" y="287" font-size="12">192 с</text>
+    <text x="1018" y="339" font-size="12">663 с</text>
+    <text x="260" y="417" text-anchor="end" font-size="13" font-weight="bold">Поды Running</text>
+    <text x="544" y="417" font-size="12">233 с</text>
+    <text x="1038" y="469" font-size="12">682 с</text>
+    <text x="260" y="547" text-anchor="end" font-size="13" font-weight="bold">Данные стабильны</text>
+    <text x="562" y="547" font-size="12">249 с</text>
+    <text x="1172" y="599" font-size="12">804 с</text>
+    <text x="260" y="677" text-anchor="end" font-size="13" font-weight="bold">Полное восстановление</text>
+    <text x="627" y="677" font-size="12">308 с</text>
+    <text x="1241" y="729" font-size="12">866 с</text>
+    <text x="280" y="774" text-anchor="middle" font-size="11" fill="#4A5568">0</text>
+    <text x="502" y="774" text-anchor="middle" font-size="11" fill="#4A5568">200</text>
+    <text x="724" y="774" text-anchor="middle" font-size="11" fill="#4A5568">400</text>
+    <text x="946" y="774" text-anchor="middle" font-size="11" fill="#4A5568">600</text>
+    <text x="1168" y="774" text-anchor="middle" font-size="11" fill="#4A5568">800</text>
+    <text x="1270" y="774" text-anchor="end" font-size="11" fill="#4A5568">секунды</text>
+  </g>
+  <g id="connections"/>
+</svg>

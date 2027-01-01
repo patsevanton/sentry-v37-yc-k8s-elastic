@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1720 600" width="1720" height="600">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1720" height="600" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="760" y="340" width="920" height="190" rx="12" fill="#FFF7ED" stroke="#F6AD55" stroke-width="1.5" stroke-dasharray="7,4"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="100" width="180" height="80" rx="8" fill="#4A90D9" stroke="#2D6CB4" stroke-width="2"/>
+    <rect x="280" y="100" width="180" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="520" y="100" width="220" height="80" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="800" y="100" width="220" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="1130" y="100" width="210" height="80" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="1400" y="100" width="200" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="1400" y="250" width="200" height="80" rx="8" fill="#8B6BB5" stroke="#6B4E91" stroke-width="2"/>
+    <rect x="800" y="390" width="220" height="80" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="1080" y="390" width="180" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="1320" y="390" width="180" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="1540" y="390" width="110" height="80" rx="8" fill="#48A9A6" stroke="#2C7A7B" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="860" y="38" text-anchor="middle" font-size="20" font-weight="bold">Путь события и границы автоскейлинга</text>
+    <text x="860" y="67" text-anchor="middle" font-size="13">Kubernetes namespace sentry · Kafka namespace kafka · ClickHouse namespace clickhouse · S3 вне кластера</text>
+    <text x="130" y="133" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Sentry SDK</text>
+    <text x="130" y="158" text-anchor="middle" font-size="12" fill="#FFFFFF">envelope</text>
+    <text x="370" y="133" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Relay</text>
+    <text x="370" y="158" text-anchor="middle" font-size="12" fill="#FFFFFF">HPA по CPU</text>
+    <text x="630" y="132" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ingest-events</text>
+    <text x="630" y="157" text-anchor="middle" font-size="12" fill="#FFFFFF">48 партиций · RF 3</text>
+    <text x="910" y="132" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ingest-consumer</text>
+    <text x="910" y="157" text-anchor="middle" font-size="12" fill="#FFFFFF">KEDA: 1–24 пода × 2 процесса</text>
+    <text x="1235" y="132" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">events / transactions</text>
+    <text x="1235" y="157" text-anchor="middle" font-size="12" fill="#FFFFFF">24 / 12 партиций</text>
+    <text x="1500" y="132" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Snuba consumers</text>
+    <text x="1500" y="157" text-anchor="middle" font-size="12" fill="#FFFFFF">KEDA: 1–12 подов</text>
+    <text x="1500" y="283" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">ClickHouse</text>
+    <text x="1500" y="308" text-anchor="middle" font-size="12" fill="#FFFFFF">поиск и аналитика</text>
+    <text x="1050" y="365" font-size="13" font-weight="bold" fill="#C46A2F">Отдельный путь исполнения задач</text>
+    <text x="910" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskworker-ingest</text>
+    <text x="910" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">топик + consumer group</text>
+    <text x="1170" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskbroker</text>
+    <text x="1170" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">SQLite · gRPC</text>
+    <text x="1410" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">taskworker</text>
+    <text x="1410" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">KEDA: 1–30 подов</text>
+    <text x="1595" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">S3</text>
+    <text x="1595" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">nodestore</text>
+    <text x="1030" y="245" font-size="12" font-weight="bold" fill="#2B6CB0">Lag ingest-consumer → KEDA</text>
+    <text x="1530" y="365" font-size="12" font-weight="bold" fill="#6B4E91">Lag snuba → KEDA</text>
+    <text x="1080" y="505" font-size="12" font-weight="bold" fill="#C46A2F">Lag taskworker-ingest → KEDA</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <line x1="220" y1="140" x2="280" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="460" y1="140" x2="520" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="740" y1="140" x2="800" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="1020" y1="140" x2="1130" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="1340" y1="140" x2="1400" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="1500" y1="180" x2="1500" y2="250" marker-end="url(#arrowhead)"/>
+    <line x1="910" y1="180" x2="910" y2="390" marker-end="url(#arrowhead)"/>
+    <line x1="1020" y1="430" x2="1080" y2="430" marker-end="url(#arrowhead)"/>
+    <line x1="1260" y1="430" x2="1320" y2="430" marker-end="url(#arrowhead)"/>
+    <line x1="1500" y1="430" x2="1540" y2="430" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>
