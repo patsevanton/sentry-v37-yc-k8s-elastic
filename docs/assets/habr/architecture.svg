@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1200" height="900" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="30" y="210" width="1140" height="480" rx="16" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="2" stroke-dasharray="8,5"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="100" width="200" height="80" rx="8" fill="#4A90D9" stroke="#2D6CB4" stroke-width="2"/>
+    <rect x="330" y="100" width="200" height="80" rx="8" fill="#4A90D9" stroke="#2D6CB4" stroke-width="2"/>
+    <rect x="620" y="100" width="200" height="80" rx="8" fill="#4A90D9" stroke="#2D6CB4" stroke-width="2"/>
+    <rect x="100" y="280" width="480" height="270" rx="10" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="700" y="280" width="220" height="110" rx="8" fill="#E8854A" stroke="#C46A2F" stroke-width="2"/>
+    <rect x="700" y="430" width="220" height="110" rx="8" fill="#8B6BB5" stroke="#6B4E91" stroke-width="2"/>
+    <rect x="990" y="430" width="150" height="110" rx="8" fill="#8B6BB5" stroke="#6B4E91" stroke-width="2"/>
+    <rect x="990" y="280" width="150" height="110" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="100" y="590" width="170" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="300" y="590" width="170" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="500" y="590" width="170" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="700" y="590" width="170" height="60" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="40" y="760" width="250" height="80" rx="8" fill="#48A9A6" stroke="#2C7A7B" stroke-width="2"/>
+    <rect x="330" y="760" width="250" height="80" rx="8" fill="#48A9A6" stroke="#2C7A7B" stroke-width="2"/>
+    <rect x="620" y="760" width="250" height="80" rx="8" fill="#48A9A6" stroke="#2C7A7B" stroke-width="2"/>
+    <rect x="910" y="760" width="250" height="80" rx="8" fill="#48A9A6" stroke="#2C7A7B" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="600" y="38" text-anchor="middle" font-size="20" font-weight="bold">Архитектура стенда Sentry в Yandex Cloud</text>
+    <text x="60" y="85" font-size="13">Внешний трафик</text>
+    <text x="140" y="133" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">SDK / браузер</text>
+    <text x="140" y="158" text-anchor="middle" font-size="12" fill="#FFFFFF">события и интерфейс</text>
+    <text x="430" y="133" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Yandex NLB</text>
+    <text x="430" y="158" text-anchor="middle" font-size="12" fill="#FFFFFF">внешний адрес</text>
+    <text x="720" y="133" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Traefik ×2</text>
+    <text x="720" y="158" text-anchor="middle" font-size="12" fill="#FFFFFF">две зоны, Local</text>
+    <text x="60" y="245" font-size="14" font-weight="bold" fill="#2D3748">Yandex Managed Kubernetes 1.35 · ru-central1-a / d / f</text>
+    <text x="340" y="322" text-anchor="middle" font-size="18" font-weight="bold" fill="#FFFFFF">Sentry 37.1.1</text>
+    <text x="340" y="357" text-anchor="middle" font-size="14" fill="#FFFFFF">Relay · Web · Snuba</text>
+    <text x="340" y="387" text-anchor="middle" font-size="14" fill="#FFFFFF">ingest-consumer · taskworker</text>
+    <text x="340" y="417" text-anchor="middle" font-size="14" fill="#FFFFFF">taskbroker · cleanup</text>
+    <text x="340" y="453" text-anchor="middle" font-size="13" fill="#E6FFFA">HPA по CPU + KEDA по Kafka lag</text>
+    <text x="340" y="493" text-anchor="middle" font-size="13" fill="#E6FFFA">Helm chart sentry/sentry</text>
+    <text x="810" y="305" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">Kafka 4.4.0</text>
+    <text x="810" y="331" text-anchor="middle" font-size="12" fill="#FFFFFF">Strimzi · KRaft</text>
+    <text x="810" y="355" text-anchor="middle" font-size="12" fill="#FFFFFF">3 брокера + 3 контроллера</text>
+    <text x="810" y="465" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">ClickHouse</text>
+    <text x="810" y="491" text-anchor="middle" font-size="12" fill="#FFFFFF">1 шард × 3 реплики</text>
+    <text x="810" y="515" text-anchor="middle" font-size="12" fill="#FFFFFF">Altinity operator</text>
+    <text x="1065" y="468" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Keeper ×3</text>
+    <text x="1065" y="494" text-anchor="middle" font-size="12" fill="#FFFFFF">кворум 2 из 3</text>
+    <text x="1065" y="305" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">VictoriaMetrics</text>
+    <text x="1065" y="331" text-anchor="middle" font-size="12" fill="#FFFFFF">VMCluster + Grafana</text>
+    <text x="1065" y="355" text-anchor="middle" font-size="12" fill="#FFFFFF">vmalert + KEDA</text>
+    <text x="185" y="618" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">VMAgent ×2</text>
+    <text x="185" y="640" text-anchor="middle" font-size="11" fill="#FFFFFF">сбор метрик</text>
+    <text x="385" y="618" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">VMCluster</text>
+    <text x="385" y="640" text-anchor="middle" font-size="11" fill="#FFFFFF">replicationFactor 3</text>
+    <text x="585" y="618" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Grafana</text>
+    <text x="585" y="640" text-anchor="middle" font-size="11" fill="#FFFFFF">два дашборда Sentry</text>
+    <text x="785" y="618" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">KEDA</text>
+    <text x="785" y="640" text-anchor="middle" font-size="11" fill="#FFFFFF">чтение lag из vmselect</text>
+    <text x="70" y="725" font-size="13" font-weight="bold" fill="#2D3748">Managed-сервисы Yandex Cloud</text>
+    <text x="165" y="793" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Managed PostgreSQL</text>
+    <text x="165" y="819" text-anchor="middle" font-size="11" fill="#FFFFFF">3 хоста · мастер + 2 реплики</text>
+    <text x="455" y="793" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Managed Valkey 9.1</text>
+    <text x="455" y="819" text-anchor="middle" font-size="11" fill="#FFFFFF">3 хоста · persistence off</text>
+    <text x="745" y="793" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Object Storage</text>
+    <text x="745" y="819" text-anchor="middle" font-size="11" fill="#FFFFFF">filestore · debug-артефакты</text>
+    <text x="1035" y="793" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">Object Storage</text>
+    <text x="1035" y="819" text-anchor="middle" font-size="11" fill="#FFFFFF">nodestore · сырые события</text>
+    <text x="600" y="878" text-anchor="middle" font-size="12">Стрелки показывают основной путь событий; PostgreSQL, Valkey и S3 используются компонентами Sentry напрямую</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <line x1="240" y1="140" x2="330" y2="140" marker-end="url(#arrowhead)"/>
+    <line x1="530" y1="140" x2="620" y2="140" marker-end="url(#arrowhead)"/>
+    <path d="M720 180 L720 265 L340 265 L340 280" marker-end="url(#arrowhead)"/>
+    <path d="M580 420 L640 420 L640 325 L700 325" marker-end="url(#arrowhead)"/>
+    <line x1="580" y1="485" x2="700" y2="485" marker-end="url(#arrowhead)"/>
+    <line x1="920" y1="485" x2="990" y2="485" marker-end="url(#arrowhead)"/>
+    <line x1="270" y1="620" x2="300" y2="620" marker-end="url(#arrowhead)"/>
+    <line x1="470" y1="620" x2="500" y2="620" marker-end="url(#arrowhead)"/>
+    <line x1="670" y1="620" x2="700" y2="620" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>

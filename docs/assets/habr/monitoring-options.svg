@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 850" width="1200" height="850">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#4A5568"/>
+    </marker>
+  </defs>
+  <g id="background"><rect x="0" y="0" width="1200" height="850" fill="#FFFFFF"/></g>
+  <g id="containers">
+    <rect x="40" y="190" width="520" height="460" rx="12" fill="#F0FFF4" stroke="#9AE6B4" stroke-width="1.5" stroke-dasharray="7,4"/>
+    <rect x="640" y="190" width="520" height="460" rx="12" fill="#EBF4FF" stroke="#90CDF4" stroke-width="1.5" stroke-dasharray="7,4"/>
+  </g>
+  <g id="nodes">
+    <rect x="450" y="80" width="300" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="100" y="250" width="260" height="80" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="100" y="390" width="260" height="80" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="100" y="530" width="260" height="80" rx="8" fill="#38A169" stroke="#276749" stroke-width="2"/>
+    <rect x="860" y="250" width="260" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="860" y="390" width="260" height="80" rx="8" fill="#3182CE" stroke="#2B6CB0" stroke-width="2"/>
+    <rect x="450" y="710" width="300" height="80" rx="8" fill="#8B6BB5" stroke="#6B4E91" stroke-width="2"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" fill="#1A202C">
+    <text x="600" y="38" text-anchor="middle" font-size="20" font-weight="bold">Два способа наблюдать Sentry</text>
+    <text x="600" y="113" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">Sentry API</text>
+    <text x="600" y="139" text-anchor="middle" font-size="12" fill="#FFFFFF">sentry-web.sentry.svc.cluster.local:9000</text>
+    <text x="70" y="225" font-size="14" font-weight="bold" fill="#276749">Экспортёр → VictoriaMetrics</text>
+    <text x="670" y="225" font-size="14" font-weight="bold" fill="#2B6CB0">Официальный datasource-плагин</text>
+    <text x="230" y="283" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">sentry-prometheus-exporter</text>
+    <text x="230" y="308" text-anchor="middle" font-size="12" fill="#FFFFFF">scrape раз в 300 с</text>
+    <text x="230" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">VMAgent</text>
+    <text x="230" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">запись в хранилище</text>
+    <text x="230" y="563" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">VMCluster</text>
+    <text x="230" y="588" text-anchor="middle" font-size="12" fill="#FFFFFF">история · PromQL · vmalert</text>
+    <text x="990" y="283" text-anchor="middle" font-size="14" font-weight="bold" fill="#FFFFFF">grafana-sentry-datasource</text>
+    <text x="990" y="308" text-anchor="middle" font-size="12" fill="#FFFFFF">HTTP на refresh панели</text>
+    <text x="990" y="423" text-anchor="middle" font-size="15" font-weight="bold" fill="#FFFFFF">Свежие данные Sentry</text>
+    <text x="990" y="448" text-anchor="middle" font-size="12" fill="#FFFFFF">issues · statsV2 · events</text>
+    <text x="600" y="743" text-anchor="middle" font-size="16" font-weight="bold" fill="#FFFFFF">Grafana</text>
+    <text x="600" y="769" text-anchor="middle" font-size="12" fill="#FFFFFF">два источника, два дашборда</text>
+    <text x="300" y="696" text-anchor="middle" font-size="12">История, алерты и последние записанные значения</text>
+    <text x="900" y="696" text-anchor="middle" font-size="12">Срез Sentry; при недоступном API панели пустые</text>
+    <text x="300" y="815" text-anchor="middle" font-size="12">Цена: проекты × окна × открытые issue</text>
+    <text x="900" y="815" text-anchor="middle" font-size="12">Цена: HTTP-запросы и лимит eventsLimit</text>
+  </g>
+  <g id="connections" fill="none" stroke="#4A5568" stroke-width="2">
+    <path d="M500 160 L500 205 L440 205 L440 290 L360 290" marker-end="url(#arrowhead)"/>
+    <path d="M700 160 L700 205 L990 205 L990 250" marker-end="url(#arrowhead)"/>
+    <line x1="230" y1="330" x2="230" y2="390" marker-end="url(#arrowhead)"/>
+    <line x1="230" y1="470" x2="230" y2="530" marker-end="url(#arrowhead)"/>
+    <path d="M230 610 L230 670 L600 670 L600 710" marker-end="url(#arrowhead)"/>
+    <line x1="990" y1="330" x2="990" y2="390" marker-end="url(#arrowhead)"/>
+    <path d="M990 470 L990 670 L600 670 L600 710" marker-end="url(#arrowhead)"/>
+  </g>
+</svg>
