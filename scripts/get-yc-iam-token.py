@@ -15,19 +15,19 @@
 import argparse
 import json
 import os
+import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 
 
 def get_token_from_key_id_and_private_key(key_id: str, service_account_id: str, private_key: str) -> str:
     """Генерирует JWT и обменивает его на IAM-токен через Yandex OAuth."""
     try:
         import jwt
-        from cryptography.hazmat.primitives import serialization
     except ImportError:
         print("ERROR: Установите зависимости: pip3 install PyJWT cryptography")
-        exit(1)
+        sys.exit(1)
 
     now = int(time.time())
     payload = {
@@ -39,9 +39,9 @@ def get_token_from_key_id_and_private_key(key_id: str, service_account_id: str, 
 
     try:
         token = jwt.encode(payload, private_key, algorithm="PS256", headers={"kid": key_id})
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — ошибка подписи JWT должна дать понятный текст
         print(f"ERROR: Не удалось подписать JWT: {e}")
-        exit(1)
+        sys.exit(1)
 
     req = urllib.request.Request(
         "https://iam.api.cloud.yandex.net/iam/v1/tokens",
@@ -57,7 +57,7 @@ def get_token_from_key_id_and_private_key(key_id: str, service_account_id: str, 
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8")
         print(f"ERROR: HTTP {e.code} от IAM API: {body}")
-        exit(1)
+        sys.exit(1)
 
 
 def get_token_from_json_file(path: str) -> str:
@@ -73,7 +73,7 @@ def get_token_from_json_file(path: str) -> str:
         return get_token_from_key_id_and_private_key(key_id, service_account_id, private_key)
 
     print(f"ERROR: Неизвестный формат ключа в файле {path}")
-    exit(1)
+    sys.exit(1)
 
 
 def main():
@@ -89,7 +89,7 @@ def main():
         private_key = os.environ.get("SA_PRIVATE_KEY")
         if not key_id or not private_key or not service_account_id:
             print("ERROR: Укажите --key-file или переменные окружения SA_KEY_ID, SA_SERVICE_ACCOUNT_ID и SA_PRIVATE_KEY")
-            exit(1)
+            sys.exit(1)
         token = get_token_from_key_id_and_private_key(key_id, service_account_id, private_key)
 
     print(token)

@@ -34,8 +34,10 @@ if [[ -z "${SENTRY_URL}" ]]; then
 fi
 SENTRY_URL="${SENTRY_URL%/}"
 
-[[ "${COUNT}" =~ ^[0-9]+$ ]] && (( COUNT >= 1 )) \
-  || { echo "ERROR: количество проектов должно быть целым числом >= 1" >&2; exit 2; }
+if ! [[ "${COUNT}" =~ ^[0-9]+$ ]] || (( COUNT < 1 )); then
+  echo "ERROR: количество проектов должно быть целым числом >= 1" >&2
+  exit 2
+fi
 
 if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
   for key in sentry-demo-token sentry-auth-token; do

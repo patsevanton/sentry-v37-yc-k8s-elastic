@@ -137,7 +137,7 @@ echo "==> применяю манифесты демо-клиентов"
 render_demo() {
   DEMO_NAMESPACE_PYTHON="${PYTHON_NAMESPACE}" \
   DEMO_NAMESPACE_NODE="${NODE_NAMESPACE}" \
-    envsubst '${DEMO_NAMESPACE_PYTHON} ${DEMO_NAMESPACE_NODE}' <"$1"
+    envsubst "\${DEMO_NAMESPACE_PYTHON} \${DEMO_NAMESPACE_NODE}" <"$1"
 }
 render_demo demo/demo-python/deployment-python.yaml | kubectl apply -f -
 render_demo demo/demo-python/service.yaml | kubectl apply -f -

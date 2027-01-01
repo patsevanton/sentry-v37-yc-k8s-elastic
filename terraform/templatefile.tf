@@ -180,4 +180,3 @@ resource "local_file" "write_managed_redis_credentials" {
   filename        = "${path.module}/../k8s/managed-redis-credentials.yaml"
   file_permission = "0600"
 }
-

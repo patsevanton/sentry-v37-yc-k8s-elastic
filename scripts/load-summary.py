@@ -20,7 +20,7 @@ def phase(samples, window):
     latencies = sorted(s[2] for s in accepted)
     p99 = 0
     if latencies:
-        idx = min(len(latencies) - 1, int(round(0.99 * (len(latencies) - 1))))
+        idx = min(len(latencies) - 1, round(0.99 * (len(latencies) - 1)))
         p99 = latencies[idx]
     return {
         "samples": len(samples),

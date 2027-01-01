@@ -65,9 +65,10 @@ def demo_message():
 @app.get("/demo/transaction")
 def demo_transaction():
     require_dsn()
-    with sentry_sdk.start_span(op="demo.task", name="outer"):
-        with sentry_sdk.start_span(op="demo.subtask", name="inner"):
-            pass
+    with sentry_sdk.start_span(op="demo.task", name="outer"), sentry_sdk.start_span(
+        op="demo.subtask", name="inner"
+    ):
+        pass
     return {"ok": True, "event": "transaction_spans"}
 
 
@@ -100,7 +101,7 @@ def _auto_exception_interval_sec() -> int:
         n = int(raw)
     except ValueError:
         return 0
-    return n if n >= 0 else 0
+    return max(n, 0)
 
 
 @app.on_event("startup")

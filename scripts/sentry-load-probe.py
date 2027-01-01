@@ -17,7 +17,6 @@
 import argparse
 import json
 import signal
-import sys
 import time
 import urllib.error
 import urllib.parse
@@ -83,39 +82,37 @@ def main():
     interval = 1.0 / args.rate if args.rate > 0 else 1.0
     started = time.time()
     next_at = started
-    out = open(args.out, "w", buffering=1, encoding="utf-8")
-
-    while not STOP:
-        if args.duration and time.time() - started >= args.duration:
-            break
-        event_id = uuid.uuid4().hex
-        url, body = envelope(key, scheme, host, port, project, event_id)
-        request = urllib.request.Request(
-            url, data=body, method="POST",
-            headers={"Content-Type": "application/x-sentry-envelope"})
-        t0 = time.time()
-        status = 0
-        try:
-            with urllib.request.urlopen(request, timeout=args.timeout) as resp:
-                status = resp.status
-                resp.read(1)
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-        except Exception:  # noqa: BLE001 — сеть может упасть целиком
+    with open(args.out, "w", buffering=1, encoding="utf-8") as out:
+        while not STOP:
+            if args.duration and time.time() - started >= args.duration:
+                break
+            event_id = uuid.uuid4().hex
+            url, body = envelope(key, scheme, host, port, project, event_id)
+            request = urllib.request.Request(
+                url, data=body, method="POST",
+                headers={"Content-Type": "application/x-sentry-envelope"})
+            t0 = time.time()
             status = 0
-        latency_ms = int((time.time() - t0) * 1000)
-        out.write(f"{t0:.3f},{status},{latency_ms}\n")
-        next_at += interval
-        pause = next_at - time.time()
-        if pause > 0:
-            # Спящий сон прерывается сигналом не мгновенно; шаг 0.2 с даёт
-            # остановку за доли секунды после SIGTERM.
-            while pause > 0 and not STOP:
-                time.sleep(min(pause, 0.2))
-                pause = next_at - time.time()
-        else:
-            next_at = time.time()
-    out.close()
+            try:
+                with urllib.request.urlopen(request, timeout=args.timeout) as resp:
+                    status = resp.status
+                    resp.read(1)
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+            except Exception:  # noqa: BLE001 — сеть может упасть целиком
+                status = 0
+            latency_ms = int((time.time() - t0) * 1000)
+            out.write(f"{t0:.3f},{status},{latency_ms}\n")
+            next_at += interval
+            pause = next_at - time.time()
+            if pause > 0:
+                # Спящий сон прерывается сигналом не мгновенно; шаг 0.2 с даёт
+                # остановку за доли секунды после SIGTERM.
+                while pause > 0 and not STOP:
+                    time.sleep(min(pause, 0.2))
+                    pause = next_at - time.time()
+            else:
+                next_at = time.time()
 
 
 if __name__ == "__main__":

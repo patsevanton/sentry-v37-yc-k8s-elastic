@@ -121,8 +121,9 @@ need base64
 [[ "$DURATION" =~ ^[0-9]+$ ]] || die "--duration должен быть целым числом"
 [[ "$WARMUP" =~ ^[0-9]+$ ]] || die "--warmup должен быть целым числом"
 [[ "$SETTLE" =~ ^[0-9]+$ ]] || die "--settle должен быть целым числом"
-[[ "$SHARDS" =~ ^[0-9]+$ ]] && (( SHARDS >= 1 && SHARDS <= 32 )) \
-  || die "--shards должен быть целым числом от 1 до 32"
+if ! [[ "$SHARDS" =~ ^[0-9]+$ ]] || (( SHARDS < 1 || SHARDS > 32 )); then
+  die "--shards должен быть целым числом от 1 до 32"
+fi
 [[ "$RAMP" =~ ^[0-9]+$ ]] || die "--ramp должен быть целым числом секунд"
 [[ "$TRANSACTION_RATIO" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] \
   || die "--transaction-ratio должен быть числом от 0 до 1"
@@ -302,10 +303,10 @@ echo "${restarts_before:-нет}" >"${RUN_DIR}/raw/pod-restarts-before.txt"
 # перечислены переменные, которые подставляются. Список нужен, чтобы
 # envsubst не трогал ничего другого; переменная, забытая здесь, останется в
 # манифесте как есть и всплывёт на kubectl apply.
-s3bench_vars='${JOB_NAME} ${ACTIVE_DEADLINE} ${MODE} ${OBJECTS} ${OBJECT_BYTES} ${CONCURRENCY}'
-loadgen_vars='${JOB_NAME} ${ACTIVE_DEADLINE} ${RPS} ${DURATION} ${WARMUP} ${SETTLE}'
-loadgen_vars+=' ${WORKERS} ${EVENT_BYTES} ${SHARD_COUNT} ${SHARD_INDEX} ${RAMP}'
-loadgen_vars+=' ${TRANSACTION_RATIO} ${STAT_BUCKET}'
+s3bench_vars="\${JOB_NAME} \${ACTIVE_DEADLINE} \${MODE} \${OBJECTS} \${OBJECT_BYTES} \${CONCURRENCY}"
+loadgen_vars="\${JOB_NAME} \${ACTIVE_DEADLINE} \${RPS} \${DURATION} \${WARMUP} \${SETTLE}"
+loadgen_vars+=" \${WORKERS} \${EVENT_BYTES} \${SHARD_COUNT} \${SHARD_INDEX} \${RAMP}"
+loadgen_vars+=" \${TRANSACTION_RATIO} \${STAT_BUCKET}"
 
 s3_report=""
 if [[ "$RUN_S3BENCH" == true ]]; then
